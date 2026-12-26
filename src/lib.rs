@@ -1,10 +1,12 @@
 //! Parapar core. Everything except `platform::windows` is OS-independent, so
-//! the switching logic and the network layer can be tested without a desktop.
-pub mod config;
+//! switching, networking and clipboard logic can be tested without a desktop.
+pub mod clipboard;
+pub mod engine;
 pub mod geometry;
-pub mod host;
+pub mod layout;
 pub mod net;
-pub mod peer;
+pub mod pairing;
 pub mod platform;
 pub mod protocol;
 pub mod router;
+pub mod settings;

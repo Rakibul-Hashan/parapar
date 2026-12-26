@@ -16,8 +16,7 @@ pub struct Rect {
     pub bottom: i32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
     Left,
     Right,
@@ -36,10 +35,6 @@ impl Side {
             Side::Bottom => Side::Top,
         }
     }
-
-    fn is_horizontal(self) -> bool {
-        matches!(self, Side::Left | Side::Right)
-    }
 }
 
 impl Rect {
@@ -54,6 +49,30 @@ impl Rect {
         self.right > self.left
             && self.bottom > self.top
             && [self.left, self.top, self.right, self.bottom].into_iter().all(in_range)
+    }
+
+    pub fn offset(&self, by: Point) -> Rect {
+        Rect {
+            left: self.left + by.x,
+            top: self.top + by.y,
+            right: self.right + by.x,
+            bottom: self.bottom + by.y,
+        }
+    }
+
+    pub fn overlaps(&self, other: &Rect) -> bool {
+        self.left < other.right
+            && other.left < self.right
+            && self.top < other.bottom
+            && other.top < self.bottom
+    }
+
+    pub fn width(&self) -> i32 {
+        self.right - self.left
+    }
+
+    pub fn height(&self) -> i32 {
+        self.bottom - self.top
     }
 
     pub fn clamp(&self, p: Point) -> Point {
@@ -169,46 +188,6 @@ impl Screen {
         };
         self.monitor_at(beyond).is_some()
     }
-
-    /// How far along `side` the point sits, from 0.0 to 1.0.
-    pub fn fraction_along(&self, side: Side, p: Point) -> f64 {
-        let b = self.bounds();
-        let (value, start, end) =
-            if side.is_horizontal() { (p.y, b.top, b.bottom) } else { (p.x, b.left, b.right) };
-        (f64::from(value - start) / f64::from((end - start - 1).max(1))).clamp(0.0, 1.0)
-    }
-
-    /// A point `inset` pixels inside `side`, at the given fraction along it.
-    pub fn entry_point(&self, side: Side, fraction: f64, inset: i32) -> Point {
-        let b = self.bounds();
-        let lerp = |start: i32, end: i32| {
-            start + (f64::from(end - start - 1) * fraction.clamp(0.0, 1.0)).round() as i32
-        };
-        let along = if side.is_horizontal() { lerp(b.top, b.bottom) } else { lerp(b.left, b.right) };
-        // Prefer monitors that cover this position, then the outermost one.
-        let monitor = self
-            .monitors
-            .iter()
-            .min_by_key(|m| {
-                let (start, end) =
-                    if side.is_horizontal() { (m.top, m.bottom) } else { (m.left, m.right) };
-                let gap = (start - along).max(along - (end - 1)).max(0);
-                let depth = match side {
-                    Side::Left => m.left - b.left,
-                    Side::Right => b.right - m.right,
-                    Side::Top => m.top - b.top,
-                    Side::Bottom => b.bottom - m.bottom,
-                };
-                (gap, depth)
-            })
-            .expect("a screen always has a monitor");
-        monitor.clamp(match side {
-            Side::Left => Point { x: monitor.left + inset, y: along },
-            Side::Right => Point { x: monitor.right - 1 - inset, y: along },
-            Side::Top => Point { x: along, y: monitor.top + inset },
-            Side::Bottom => Point { x: along, y: monitor.bottom - 1 - inset },
-        })
-    }
 }
 
 #[cfg(test)]
@@ -241,16 +220,6 @@ mod tests {
         );
         assert_eq!(uneven().edge_at(p(1919, 900)), Some(Side::Right));
         assert_eq!(uneven().edge_at(p(1919, 100)), None);
-    }
-
-    #[test]
-    fn entry_point_lands_on_a_real_monitor() {
-        for side in Side::ALL {
-            for i in 0..=20 {
-                let point = uneven().entry_point(side, f64::from(i) / 20.0, 2);
-                assert!(uneven().monitor_at(point).is_some(), "{side:?} {i} {point:?}");
-            }
-        }
     }
 
     #[test]

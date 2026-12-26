@@ -1,11 +1,13 @@
-//! Host and peer talking over a real encrypted socket, with fake desktops.
-use parapar::geometry::{Point, Rect, Screen, Side};
-use parapar::host::Host;
-use parapar::net::{secure, Handshake};
-use parapar::peer::Peer;
+//! Whole engines talking over real encrypted sockets, with fake desktops.
+use parapar::clipboard::{Content, Format};
+use parapar::engine::{Engine, Pairing};
+use parapar::geometry::{Point, Rect, Screen};
+use parapar::layout::NodeId;
 use parapar::platform::{InputEvent, Platform, PointerCommand};
-use parapar::protocol::{Button, Key, Message, VERSION};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use parapar::protocol::{Button, Key};
+use parapar::settings::Settings;
+use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -14,38 +16,30 @@ enum Seen {
     Pointer(PointerCommand),
     Move(Point),
     Button(Button, bool),
-    Wheel(i16, i16),
     Key(u16, bool),
 }
 
 struct Desktop {
     size: (i32, i32),
     seen: Mutex<Vec<Seen>>,
-    clipboard: Mutex<(u32, String)>,
+    clipboard: Mutex<(u32, Option<Content>)>,
 }
 
 impl Desktop {
-    fn new(width: i32, height: i32) -> Arc<Self> {
-        Arc::new(Self { size: (width, height), seen: Mutex::default(), clipboard: Mutex::default() })
-    }
     fn record(&self, event: Seen) {
         self.seen.lock().unwrap().push(event);
     }
     fn has(&self, event: Seen) -> bool {
         self.seen.lock().unwrap().contains(&event)
     }
-    fn copy(&self, text: &str) {
-        let mut clipboard = self.clipboard.lock().unwrap();
-        *clipboard = (clipboard.0 + 1, text.to_owned());
-    }
-    fn pasted(&self) -> String {
-        self.clipboard.lock().unwrap().1.clone()
-    }
 }
 
 impl Platform for Desktop {
-    fn screen(&self) -> Screen {
-        Screen { monitors: vec![Rect { left: 0, top: 0, right: self.size.0, bottom: self.size.1 }] }
+    fn screen(&self) -> Option<Screen> {
+        Some(Screen { monitors: vec![Rect { left: 0, top: 0, right: self.size.0, bottom: self.size.1 }] })
+    }
+    fn is_full_screen_app_active(&self) -> bool {
+        false
     }
     fn pointer(&self, command: PointerCommand) {
         self.record(Seen::Pointer(command));
@@ -56,145 +50,223 @@ impl Platform for Desktop {
     fn button(&self, button: Button, down: bool) {
         self.record(Seen::Button(button, down));
     }
-    fn wheel(&self, dx: i16, dy: i16) {
-        self.record(Seen::Wheel(dx, dy));
-    }
+    fn wheel(&self, _: i16, _: i16) {}
     fn key(&self, key: Key, down: bool) {
         self.record(Seen::Key(key.scan, down));
     }
     fn clipboard_version(&self) -> u32 {
         self.clipboard.lock().unwrap().0
     }
-    fn clipboard_text(&self) -> Option<String> {
-        Some(self.pasted())
+    fn read_clipboard(&self) -> Option<Content> {
+        self.clipboard.lock().unwrap().1.clone()
     }
-    fn set_clipboard_text(&self, text: &str) {
-        self.copy(text);
+    fn write_clipboard(&self, content: &Content) {
+        let mut clipboard = self.clipboard.lock().unwrap();
+        *clipboard = (clipboard.0 + 1, Some(content.clone()));
     }
 }
 
-const KEY: [u8; 32] = [9; 32];
-const EDGE: InputEvent =
-    InputEvent::Move { current: Point { x: 1900, y: 540 }, to: Point { x: 1919, y: 540 } };
+/// One simulated computer. Its files are removed at the end.
+struct Pc {
+    engine: Arc<Engine>,
+    desktop: Arc<Desktop>,
+    id: NodeId,
+    address: String,
+    folder: PathBuf,
+}
+
+impl Drop for Pc {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.folder);
+    }
+}
+
+impl Pc {
+    fn start(name: &str, size: (i32, i32)) -> Pc {
+        // Ask the system for a free port, so tests can run side by side.
+        let port = TcpListener::bind("0.0.0.0:0").unwrap().local_addr().unwrap().port();
+        let settings = Settings { name: name.into(), port, ..Settings::default() };
+        let folder = std::env::temp_dir().join(format!("parapar-pc-{:x}", settings.id));
+        let path = folder.join("settings.toml");
+        settings.save(&path).unwrap();
+        let desktop =
+            Arc::new(Desktop { size, seen: Mutex::default(), clipboard: Mutex::new((0, None)) });
+        let engine = Engine::new(path, folder.join("received"), desktop.clone(), Box::new(|| ()));
+        engine.start();
+        Pc { engine, desktop, id: settings.id, address: format!("127.0.0.1:{port}"), folder }
+    }
+
+    fn pair_with(&self, other: &Pc) {
+        self.engine.pair_with(other.address.clone());
+        eventually("PIN prompt", || matches!(self.engine.snapshot().pairing, Pairing::EnterPin { .. }));
+        let Pairing::ShowPin { pin, .. } = other.engine.snapshot().pairing else { panic!("no PIN shown") };
+        self.engine.enter_pin(pin);
+        eventually("connection", || self.sees(other) && other.sees(self));
+    }
+
+    fn sees(&self, other: &Pc) -> bool {
+        self.engine.snapshot().computers.iter().any(|c| c.placement.id == other.id && c.online)
+    }
+
+    fn push(&self, from: (i32, i32), to: (i32, i32)) -> bool {
+        let point = |(x, y)| Point { x, y };
+        self.engine.handle(InputEvent::Move { current: point(from), to: point(to) })
+    }
+}
 
 fn eventually(what: &str, check: impl Fn() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(12);
     while !check() {
         assert!(Instant::now() < deadline, "timed out waiting for: {what}");
         std::thread::sleep(Duration::from_millis(5));
     }
 }
 
-fn start_host() -> (Arc<Host>, Arc<Desktop>, SocketAddr) {
-    let desktop = Desktop::new(1920, 1080);
-    let host = Host::new("desk".into(), KEY, true, desktop.clone());
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = listener.local_addr().unwrap();
-    let server = host.clone();
-    std::thread::spawn(move || server.serve(listener));
-    (host, desktop, address)
+fn text(text: &str) -> Content {
+    Content::Formats(vec![(Format::Text, text.encode_utf16().flat_map(u16::to_le_bytes).collect())])
 }
 
-/// Returns the peer's desktop and a socket handle that can cut its connection.
-fn start_peer(address: SocketAddr, name: &str, side: Side) -> (Arc<Desktop>, TcpStream) {
-    let desktop = Desktop::new(1280, 720);
-    let peer = Peer {
-        name: name.into(),
-        key: KEY,
-        side,
-        port: address.port(),
-        host_address: None,
-        sync_clipboard: true,
-        platform: desktop.clone(),
+const KEY: Key = Key { scan: 30, extended: false, vk: 0x41 };
+
+#[test]
+fn either_computer_can_control_the_other() {
+    let (desk, laptop) = (Pc::start("desk", (1920, 1080)), Pc::start("laptop", (1280, 720)));
+    laptop.pair_with(&desk);
+
+    // The laptop joined, so it sits to the right of the desk.
+    assert!(desk.push((1900, 300), (1919, 300)));
+    assert!(desk.engine.handle(InputEvent::Key { key: KEY, down: true }));
+    eventually("input on the laptop", || {
+        laptop.desktop.has(Seen::Move(Point { x: 2, y: 300 })) && laptop.desktop.has(Seen::Key(30, true))
+    });
+    assert_eq!(laptop.engine.snapshot().controlled_by.as_deref(), Some("desk"));
+    desk.push((960, 540), (900, 540));
+    assert!(desk.desktop.has(Seen::Pointer(PointerCommand::Unpark(Point { x: 1917, y: 300 }))));
+    eventually("release of the held key", || laptop.desktop.has(Seen::Key(30, false)));
+
+    assert!(laptop.push((20, 200), (0, 200)));
+    assert!(laptop.engine.handle(InputEvent::Button { button: Button::Right, down: true }));
+    eventually("input on the desk", || {
+        desk.desktop.has(Seen::Move(Point { x: 1917, y: 200 }))
+            && desk.desktop.has(Seen::Button(Button::Right, true))
+    });
+}
+
+#[test]
+fn three_computers_share_one_layout_and_clipboard() {
+    let (a, b, c) = (Pc::start("a", (1000, 800)), Pc::start("b", (1000, 800)), Pc::start("c", (1000, 800)));
+    b.pair_with(&a);
+    c.pair_with(&a);
+    // b and c never met; here they find each other by address.
+    let mut settings = b.engine.settings();
+    settings.addresses.push(c.address.clone());
+    b.engine.update_settings(&settings);
+    eventually("b and c connected", || b.sees(&c) && c.sees(&b));
+
+    b.engine.move_computer(c.id, Point { x: 0, y: -900 });
+    let position = |pc: &Pc| {
+        pc.engine.snapshot().computers.iter().find(|x| x.placement.id == c.id).unwrap().placement.offset
     };
-    let stream = TcpStream::connect(address).unwrap();
-    let cable = stream.try_clone().unwrap();
-    std::thread::spawn(move || peer.connection(stream));
-    (desktop, cable)
-}
+    eventually("same layout", || [&a, &b, &c].iter().all(|pc| position(pc) == Point { x: 0, y: -800 }));
 
-fn key(scan: u16) -> Key {
-    Key { scan, extended: false, vk: 0x41 }
-}
-
-#[test]
-fn input_reaches_the_peer_and_comes_back() {
-    let (host, local, address) = start_host();
-    let (remote, _cable) = start_peer(address, "laptop", Side::Right);
-    eventually("switch", || host.handle(EDGE));
-    assert!(local.has(Seen::Pointer(PointerCommand::Park)));
-
-    assert!(host.handle(InputEvent::Key { key: key(30), down: true }));
-    assert!(host.handle(InputEvent::Button { button: Button::Left, down: true }));
-    assert!(host.handle(InputEvent::Wheel { dx: 0, dy: -120 }));
-    eventually("events", || {
-        remote.has(Seen::Move(Point { x: 2, y: 360 }))
-            && remote.has(Seen::Key(30, true))
-            && remote.has(Seen::Button(Button::Left, true))
-            && remote.has(Seen::Wheel(0, -120))
+    b.desktop.write_clipboard(&text("সবাই পাবে"));
+    eventually("clipboard", || {
+        [&a, &c].iter().all(|pc| pc.desktop.read_clipboard() == Some(text("সবাই পাবে")))
     });
-
-    // Ctrl+Alt+Shift+Backspace returns even in the middle of a drag.
-    for (scan, vk) in [(29, 0xA2), (56, 0xA4), (42, 0xA0), (14, 0x08)] {
-        host.handle(InputEvent::Key { key: Key { scan, extended: false, vk }, down: true });
-    }
-    // Both were still held when control left.
-    eventually("release", || {
-        remote.has(Seen::Key(30, false)) && remote.has(Seen::Button(Button::Left, false))
-    });
-    assert!(local.has(Seen::Pointer(PointerCommand::Unpark(Point { x: 1917, y: 540 }))));
-    assert!(!host.handle(InputEvent::Key { key: key(31), down: true }));
+    let versions = || [&a, &b, &c].map(|pc| pc.desktop.clipboard_version());
+    let before = versions();
+    std::thread::sleep(Duration::from_millis(800));
+    assert_eq!(before, versions(), "nobody echoes it back");
 }
 
 #[test]
-fn a_cut_connection_frees_both_sides() {
-    let (host, local, address) = start_host();
-    let (remote, cable) = start_peer(address, "laptop", Side::Right);
-    eventually("switch", || host.handle(EDGE));
-    host.handle(InputEvent::Key { key: key(30), down: true });
-    eventually("press", || remote.has(Seen::Key(30, true)));
+fn files_and_folders_arrive_intact() {
+    let (a, b) = (Pc::start("a", (1000, 800)), Pc::start("b", (1000, 800)));
+    b.pair_with(&a);
+    let source = a.folder.join("ছবি");
+    std::fs::create_dir_all(source.join("empty")).unwrap();
+    let big: Vec<u8> = (0..5_000_000u32).map(|i| (i * 7 + i / 251) as u8).collect();
+    std::fs::write(source.join("big.bin"), &big).unwrap();
+    std::fs::write(source.join("zero"), b"").unwrap();
+    std::fs::write(a.folder.join("note.txt"), b"hi").unwrap();
 
-    cable.shutdown(std::net::Shutdown::Both).unwrap();
-    eventually("release", || remote.has(Seen::Key(30, false)));
-    eventually("control", || {
-        local.has(Seen::Pointer(PointerCommand::Unpark(Point { x: 1917, y: 540 })))
-    });
+    a.desktop.write_clipboard(&Content::Files(vec![source, a.folder.join("note.txt")]));
+    eventually("files", || matches!(b.desktop.read_clipboard(), Some(Content::Files(_))));
+    let Some(Content::Files(files)) = b.desktop.read_clipboard() else { unreachable!() };
+    assert_eq!(files.len(), 2);
+    assert_eq!(std::fs::read(files[0].join("big.bin")).unwrap(), big);
+    assert_eq!(std::fs::read(files[0].join("zero")).unwrap(), b"");
+    assert!(files[0].join("empty").is_dir());
+    assert_eq!(std::fs::read(&files[1]).unwrap(), b"hi");
 }
 
 #[test]
-fn clipboard_reaches_every_computer_without_echo() {
-    let (host, local, address) = start_host();
-    let (right, _a) = start_peer(address, "laptop", Side::Right);
-    let (left, _b) = start_peer(address, "tablet", Side::Left);
-    eventually("both connected", || host.handle(EDGE));
-    std::thread::sleep(Duration::from_millis(300));
+fn wrong_pin_does_not_connect_and_leaving_the_group_is_final() {
+    let (a, b) = (Pc::start("a", (1000, 800)), Pc::start("b", (1000, 800)));
+    b.engine.pair_with(a.address.clone());
+    eventually("PIN prompt", || matches!(b.engine.snapshot().pairing, Pairing::EnterPin { .. }));
+    let Pairing::ShowPin { pin, .. } = a.engine.snapshot().pairing else { panic!("no PIN shown") };
+    b.engine.enter_pin(if pin == "111111" { "222222" } else { "111111" }.into());
+    eventually("failure", || matches!(b.engine.snapshot().pairing, Pairing::Failed(_)));
+    assert!(!b.sees(&a));
+    a.engine.dismiss_pairing();
+    b.engine.dismiss_pairing();
 
-    local.copy("from the host");
-    eventually("host copy", || right.pasted() == "from the host" && left.pasted() == "from the host");
+    b.pair_with(&a);
+    b.engine.leave_group();
+    eventually("disconnect", || !a.sees(&b) && b.engine.snapshot().computers.len() == 1);
+    std::thread::sleep(Duration::from_secs(6));
+    assert!(!a.sees(&b) && !b.sees(&a), "must not reconnect");
+}
 
-    let long = "বাংলা লেখা ".repeat(3000);
-    right.copy(&long);
-    eventually("peer copy", || local.pasted() == long && left.pasted() == long);
-
-    let versions = [&local, &right, &left].map(|d| d.clipboard_version());
-    std::thread::sleep(Duration::from_millis(700));
-    assert_eq!(versions, [&local, &right, &left].map(|d| d.clipboard_version()), "echo");
+/// Forwards one address to another and can freeze, like a computer going to sleep.
+fn freezable_cable(target: String) -> (String, Arc<Mutex<bool>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let frozen = Arc::new(Mutex::new(false));
+    let shared = frozen.clone();
+    std::thread::spawn(move || {
+        for from in listener.incoming().flatten() {
+            let Ok(to) = TcpStream::connect(&target) else { continue };
+            for (mut input, mut output) in
+                [(from.try_clone().unwrap(), to.try_clone().unwrap()), (to, from)]
+            {
+                let frozen = shared.clone();
+                std::thread::spawn(move || {
+                    use std::io::{Read, Write};
+                    let mut buffer = [0; 4096];
+                    while let Ok(n @ 1..) = input.read(&mut buffer) {
+                        while *frozen.lock().unwrap() {
+                            std::thread::sleep(Duration::from_millis(20));
+                        }
+                        if output.write_all(&buffer[..n]).is_err() {
+                            break;
+                        }
+                    }
+                    let _ = output.shutdown(std::net::Shutdown::Both);
+                });
+            }
+        }
+    });
+    (address, frozen)
 }
 
 #[test]
-fn a_frozen_peer_loses_control() {
-    let (host, local, address) = start_host();
-    let stream = TcpStream::connect(address).unwrap();
-    let (_receiver, outbox) = secure(stream, &KEY, Handshake::Initiator).unwrap();
-    // Says hello, then never answers a ping, like a computer that went to sleep.
-    outbox.send(Message::Hello {
-        version: VERSION,
-        name: "laptop".into(),
-        side: Side::Right,
-        screen: Desktop::new(1280, 720).screen(),
+fn a_frozen_computer_loses_control_and_reconnects() {
+    let (a, mut b) = (Pc::start("a", (1000, 800)), Pc::start("b", (1000, 800)));
+    let (cable, frozen) = freezable_cable(b.address.clone());
+    b.address = cable;
+    a.pair_with(&b);
+    // b showed the PIN, so a joined it and sits on its right.
+    assert!(a.push((20, 300), (0, 300)));
+    a.engine.handle(InputEvent::Key { key: KEY, down: true });
+    eventually("press", || b.desktop.has(Seen::Key(30, true)));
+
+    *frozen.lock().unwrap() = true;
+    eventually("control returns", || {
+        a.desktop.has(Seen::Pointer(PointerCommand::Unpark(Point { x: 8, y: 300 })))
     });
-    eventually("switch", || host.handle(EDGE));
-    eventually("control", || {
-        local.has(Seen::Pointer(PointerCommand::Unpark(Point { x: 1917, y: 540 })))
-    });
+    eventually("release", || b.desktop.has(Seen::Key(30, false)));
+    *frozen.lock().unwrap() = false;
+    eventually("reconnection", || a.sees(&b) && b.sees(&a));
 }

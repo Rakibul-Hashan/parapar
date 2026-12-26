@@ -1,12 +1,12 @@
 //! Decides, for every local input event, whether it stays on this computer or
-//! goes to a peer. Pure state machine: no I/O and no OS calls.
+//! goes to another one. Pure state machine: no I/O and no OS calls.
 use crate::geometry::{Motion, Point, Screen, Side};
+use crate::layout::{Layout, NodeId};
 use crate::protocol::{Button, Key, Message};
-use std::collections::{HashMap, HashSet};
+use crate::settings::{Control, Modifier, Switching};
+use std::collections::HashSet;
+use std::time::{Duration, Instant};
 
-/// Pixels from the edge at which the pointer lands after crossing. It must not
-/// touch the edge, or the next event would send it straight back.
-const ENTRY_INSET: i32 = 2;
 const CORNER_MARGIN: i32 = 8;
 
 const VK_SHIFT: [u16; 3] = [0x10, 0xA0, 0xA1];
@@ -19,16 +19,13 @@ const VK_RIGHT: u16 = 0x27;
 const VK_DOWN: u16 = 0x28;
 const VK_L: u16 = 0x4C;
 
-pub type PeerId = u64;
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
-    Send(PeerId, Message),
-    /// Hide the local pointer and hold it still while a peer is in control.
+    Send(NodeId, Message),
+    /// Hide the local pointer and hold it still while another computer is controlled.
     Park,
     /// Show the local pointer again, at this position.
     Unpark(Point),
-    Notice(String),
 }
 
 /// What the input hook should do with the event it just reported.
@@ -44,26 +41,26 @@ impl Outcome {
     }
 }
 
-struct PeerScreen {
-    id: PeerId,
-    name: String,
-    screen: Screen,
-}
-
 struct Remote {
-    id: PeerId,
-    side: Side,
+    id: NodeId,
     position: Point,
-    /// Held on the peer; leaving now would drop what is being dragged.
+    /// Held on the other computer; leaving now would drop what is being dragged.
     buttons: HashSet<Button>,
+    /// Movement below one pixel, carried over to the next event.
+    rest: (f32, f32),
 }
 
 pub struct Router {
-    local: Screen,
-    peers: HashMap<Side, PeerScreen>,
+    me: NodeId,
+    pub layout: Layout,
+    pub switching: Switching,
+    pub control: Control,
+    /// Keeps the pointer on the screen it is on.
+    pub locked: bool,
+    online: HashSet<NodeId>,
     remote: Option<Remote>,
     last_local: Point,
-    locked: bool,
+    pushing: Option<(Side, Instant)>,
     /// Keys and buttons whose press was delivered locally. Their release must
     /// be too, even if control has moved, or they would stick on this computer.
     local_keys: HashSet<(u16, bool)>,
@@ -72,92 +69,138 @@ pub struct Router {
 }
 
 impl Router {
-    pub fn new(local: Screen) -> Self {
-        let last_local = local.monitors[0].center();
+    pub fn new(me: NodeId, layout: Layout, switching: Switching, control: Control) -> Self {
         Self {
-            local,
-            peers: HashMap::new(),
-            remote: None,
-            last_local,
+            me,
+            layout,
+            switching,
+            control,
             locked: false,
+            online: HashSet::new(),
+            remote: None,
+            last_local: Point { x: 0, y: 0 },
+            pushing: None,
             local_keys: HashSet::new(),
             local_buttons: HashSet::new(),
             modifiers: HashSet::new(),
         }
     }
 
-    pub fn set_local_screen(&mut self, screen: Screen) {
-        self.local = screen;
+    /// The computer being controlled, if it is not this one.
+    pub fn controlling(&self) -> Option<NodeId> {
+        self.remote.as_ref().map(|remote| remote.id)
     }
 
-    pub fn is_remote(&self) -> bool {
-        self.remote.is_some()
+    pub fn is_online(&self, id: NodeId) -> bool {
+        id == self.me || self.online.contains(&id)
     }
 
-    /// Registers a peer. Fails if a different computer already has that side.
-    pub fn add_peer(&mut self, id: PeerId, name: &str, side: Side, screen: Screen) -> Result<Vec<Action>, String> {
-        let mut actions = Vec::new();
-        if let Some(existing) = self.peers.get(&side) {
-            if existing.name != name {
-                return Err(format!("the {side:?} side is already used by {}", existing.name));
-            }
-            // Same computer reconnecting before the old link timed out.
-            actions = self.remove_peer(existing.id);
+    pub fn set_online(&mut self, id: NodeId, online: bool) -> Vec<Action> {
+        if online {
+            self.online.insert(id);
+            return Vec::new();
         }
-        self.peers.insert(side, PeerScreen { id, name: name.to_owned(), screen });
-        Ok(actions)
+        self.online.remove(&id);
+        if self.controlling() == Some(id) { self.go_home() } else { Vec::new() }
     }
 
-    pub fn remove_peer(&mut self, id: PeerId) -> Vec<Action> {
-        self.peers.retain(|_, peer| peer.id != id);
-        match &self.remote {
-            Some(remote) if remote.id == id => self.go_home(None),
-            _ => Vec::new(),
-        }
-    }
-
-    pub fn update_peer_screen(&mut self, id: PeerId, screen: Screen) {
-        if let Some(peer) = self.peers.values_mut().find(|peer| peer.id == id) {
-            peer.screen = screen;
-            if let Some(remote) = self.remote.as_mut().filter(|remote| remote.id == id) {
-                if peer.screen.monitor_at(remote.position).is_none() {
-                    remote.position = peer.screen.monitors[0].center();
+    /// Call after `layout` changed: the pointer may now be off every screen.
+    pub fn layout_changed(&mut self) {
+        if let Some(remote) = &mut self.remote {
+            if let Some(computer) = self.layout.get(remote.id) {
+                if computer.screen.monitor_at(remote.position).is_none() {
+                    remote.position = computer.screen.monitors[0].center();
                 }
             }
         }
     }
 
-    /// Pointer moved on this computer to `p`.
-    pub fn local_move(&mut self, p: Point) -> Outcome {
-        self.last_local = p;
-        if self.locked || !self.local_buttons.is_empty() || self.local.near_corner(p, CORNER_MARGIN) {
-            return Outcome::default();
-        }
-        let Some(side) = self.local.edge_at(p).filter(|side| self.peers.contains_key(side)) else {
-            return Outcome::default();
-        };
-        let fraction = self.local.fraction_along(side, p);
-        Outcome::new(true, self.enter(side, fraction))
+    fn screen(&self, id: NodeId) -> Option<&Screen> {
+        self.layout.get(id).map(|computer| &computer.screen)
     }
 
-    /// Pointer moved by (dx, dy) while a peer is in control.
-    pub fn remote_move(&mut self, dx: i32, dy: i32) -> Outcome {
+    fn cross(&self, from: NodeId, side: Side, at: Point) -> Option<(NodeId, Point)> {
+        if self.locked || !self.switching.at_edges {
+            return None;
+        }
+        let group: Option<&[u16]> = match self.switching.modifier {
+            Modifier::None => None,
+            Modifier::Ctrl => Some(&VK_CTRL),
+            Modifier::Alt => Some(&VK_ALT),
+            Modifier::Shift => Some(&VK_SHIFT),
+        };
+        if group.is_some_and(|group| !group.iter().any(|vk| self.modifiers.contains(vk))) {
+            return None;
+        }
+        if self.switching.skip_corners && self.screen(from)?.near_corner(at, CORNER_MARGIN) {
+            return None;
+        }
+        self.layout.cross(from, side, at, self.switching.wrap_around, |id| self.is_online(id))
+    }
+
+    /// True once the pointer has pushed against `side` for long enough.
+    fn pushed_through(&mut self, side: Side, now: Instant) -> bool {
+        let since = match self.pushing {
+            Some((pushed, since)) if pushed == side => since,
+            _ => now,
+        };
+        self.pushing = Some((side, since));
+        now.duration_since(since) >= Duration::from_millis(self.switching.edge_delay_ms.into())
+    }
+
+    /// Pointer moved on this computer to `p`. `blocked` is asked only when a
+    /// switch is about to happen.
+    pub fn local_move(&mut self, p: Point, now: Instant, blocked: impl FnOnce() -> bool) -> Outcome {
+        self.last_local = p;
+        let target = self
+            .local_buttons
+            .is_empty()
+            .then(|| self.screen(self.me)?.edge_at(p))
+            .flatten()
+            .and_then(|side| self.cross(self.me, side, p).map(|target| (side, target)));
+        let Some((side, (id, position))) = target else {
+            self.pushing = None;
+            return Outcome::default();
+        };
+        if !self.pushed_through(side, now) || blocked() {
+            return Outcome::default();
+        }
+        Outcome::new(true, self.enter(id, position))
+    }
+
+    /// Pointer moved by (dx, dy) while another computer is controlled.
+    pub fn remote_move(&mut self, dx: i32, dy: i32, now: Instant) -> Outcome {
+        let speed = self.control.pointer_speed;
         let Some(remote) = self.remote.as_mut() else { return Outcome::default() };
-        let Some(peer) = self.peers.get(&remote.side) else { return Outcome::default() };
-        let target = Point {
-            x: remote.position.x.saturating_add(dx),
-            y: remote.position.y.saturating_add(dy),
-        };
-        let position = match peer.screen.travel(remote.position, target) {
-            Motion::Exited { side, at } if side == remote.side.opposite() && !self.locked && remote.buttons.is_empty() => {
-                let fraction = peer.screen.fraction_along(side, at);
-                return Outcome::new(true, self.go_home(Some(fraction)));
+        let (x, y) = (dx as f32 * speed + remote.rest.0, dy as f32 * speed + remote.rest.1);
+        remote.rest = (x.fract(), y.fract());
+        let id = remote.id;
+        let from = remote.position;
+        let target =
+            Point { x: from.x.saturating_add(x as i32), y: from.y.saturating_add(y as i32) };
+        let free = remote.buttons.is_empty();
+
+        let Some(screen) = self.screen(id) else { return Outcome::new(true, self.go_home()) };
+        let position = match screen.travel(from, target) {
+            Motion::Inside(point) => {
+                self.pushing = None;
+                point
             }
-            Motion::Exited { at, .. } => at,
-            Motion::Inside(point) => point,
+            Motion::Exited { side, at } => {
+                if let Some((next, position)) = free.then(|| self.cross(id, side, at)).flatten() {
+                    if self.pushed_through(side, now) {
+                        let actions =
+                            if next == self.me { self.return_to(position) } else { self.enter(next, position) };
+                        return Outcome::new(true, actions);
+                    }
+                }
+                at
+            }
         };
-        remote.position = position;
-        Outcome::new(true, vec![Action::Send(remote.id, Message::Move(position))])
+        if let Some(remote) = self.remote.as_mut() {
+            remote.position = position;
+        }
+        Outcome::new(true, vec![Action::Send(id, Message::Move(position))])
     }
 
     pub fn button(&mut self, button: Button, down: bool) -> Outcome {
@@ -185,10 +228,10 @@ impl Router {
     }
 
     pub fn wheel(&self, dx: i16, dy: i16) -> Outcome {
-        match &self.remote {
-            Some(remote) => Outcome::new(true, vec![Action::Send(remote.id, Message::Wheel { dx, dy })]),
-            None => Outcome::default(),
-        }
+        let Some(remote) = &self.remote else { return Outcome::default() };
+        let sign = if self.control.invert_scroll { -1.0 } else { 1.0 };
+        let scale = |v: i16| (f32::from(v) * self.control.scroll_speed * sign).round() as i16;
+        Outcome::new(true, vec![Action::Send(remote.id, Message::Wheel { dx: scale(dx), dy: scale(dy) })])
     }
 
     pub fn key(&mut self, key: Key, down: bool) -> Outcome {
@@ -201,7 +244,7 @@ impl Router {
                 self.modifiers.remove(&key.vk);
             }
         }
-        if down && self.hotkey_modifiers_held() {
+        if down && self.switching.hotkeys && self.hotkey_modifiers_held() {
             if let Some(actions) = self.hotkey(key.vk) {
                 return Outcome::new(true, actions);
             }
@@ -232,51 +275,85 @@ impl Router {
     }
 
     fn hotkey(&mut self, vk: u16) -> Option<Vec<Action>> {
-        let side = match vk {
-            VK_BACK => return Some(self.go_home(None)),
+        let direction = match vk {
+            VK_BACK => return Some(self.go_home()),
             VK_L => {
                 self.locked = !self.locked;
-                let state = if self.locked { "locked to the current screen" } else { "unlocked" };
-                return Some(vec![Action::Notice(format!("Pointer {state}"))]);
+                return Some(Vec::new());
             }
-            VK_LEFT => Side::Left,
-            VK_RIGHT => Side::Right,
-            VK_UP => Side::Top,
-            VK_DOWN => Side::Bottom,
+            VK_LEFT => (-1, 0),
+            VK_RIGHT => (1, 0),
+            VK_UP => (0, -1),
+            VK_DOWN => (0, 1),
             _ => return None,
         };
-        match &self.remote {
-            Some(remote) if remote.side.opposite() == side => Some(self.go_home(None)),
-            None if self.peers.contains_key(&side) => Some(self.enter(side, 0.5)),
-            _ => Some(Vec::new()),
+        let current = self.controlling().unwrap_or(self.me);
+        Some(match self.next_in_direction(current, direction) {
+            Some(id) if id == self.me => self.go_home(),
+            Some(id) => self.switch_to(id),
+            None => Vec::new(),
+        })
+    }
+
+    /// The nearest online computer that lies mostly in this direction.
+    fn next_in_direction(&self, from: NodeId, (dx, dy): (i64, i64)) -> Option<NodeId> {
+        let origin = self.layout.get(from)?.bounds().center();
+        self.layout
+            .computers
+            .iter()
+            .filter(|c| c.id != from && self.is_online(c.id))
+            .filter_map(|c| {
+                let center = c.bounds().center();
+                let (x, y) = (i64::from(center.x - origin.x), i64::from(center.y - origin.y));
+                let (along, across) = (x * dx + y * dy, (x * dy).abs() + (y * dx).abs());
+                (along > 0 && along >= across).then_some((along + across, c.id))
+            })
+            .min()
+            .map(|(_, id)| id)
+    }
+
+    /// Takes control of a computer directly, with the pointer in its middle.
+    pub fn switch_to(&mut self, id: NodeId) -> Vec<Action> {
+        if id == self.me {
+            return self.go_home();
+        }
+        match self.screen(id) {
+            Some(screen) if self.is_online(id) => {
+                let position = screen.monitors[0].center();
+                self.enter(id, position)
+            }
+            _ => Vec::new(),
         }
     }
 
-    fn enter(&mut self, side: Side, fraction: f64) -> Vec<Action> {
-        let peer = &self.peers[&side];
-        let position = peer.screen.entry_point(side.opposite(), fraction, ENTRY_INSET);
-        let actions = vec![
-            Action::Park,
-            Action::Send(peer.id, Message::Move(position)),
-            Action::Notice(format!("Now controlling {}", peer.name)),
-        ];
-        self.remote = Some(Remote { id: peer.id, side, position, buttons: HashSet::new() });
-        actions
+    fn enter(&mut self, id: NodeId, position: Point) -> Vec<Action> {
+        self.pushing = None;
+        let previous = self.remote.replace(Remote { id, position, buttons: HashSet::new(), rest: (0.0, 0.0) });
+        let first = match previous {
+            Some(previous) => Action::Send(previous.id, Message::Leave),
+            None => Action::Park,
+        };
+        vec![first, Action::Send(id, Message::Enter(position))]
     }
 
-    /// `fraction` is where the pointer left the peer; without one it returns
-    /// to where it was before the switch.
-    fn go_home(&mut self, fraction: Option<f64>) -> Vec<Action> {
+    /// Returns control to where the pointer was before it left.
+    pub fn go_home(&mut self) -> Vec<Action> {
+        // The pointer left through an edge; step away from it.
+        let position = match self.screen(self.me).and_then(|s| s.monitor_at(self.last_local).copied()) {
+            Some(m) => Point {
+                x: self.last_local.x.clamp(m.left + CORNER_MARGIN, m.right - 1 - CORNER_MARGIN),
+                y: self.last_local.y.clamp(m.top + CORNER_MARGIN, m.bottom - 1 - CORNER_MARGIN),
+            },
+            None => self.last_local,
+        };
+        self.return_to(position)
+    }
+
+    fn return_to(&mut self, position: Point) -> Vec<Action> {
+        self.pushing = None;
         let Some(remote) = self.remote.take() else { return Vec::new() };
-        let fraction =
-            fraction.unwrap_or_else(|| self.local.fraction_along(remote.side, self.last_local));
-        let position = self.local.entry_point(remote.side, fraction, ENTRY_INSET);
         self.last_local = position;
-        vec![
-            Action::Send(remote.id, Message::Leave),
-            Action::Unpark(position),
-            Action::Notice("Back on this computer".into()),
-        ]
+        vec![Action::Send(remote.id, Message::Leave), Action::Unpark(position)]
     }
 }
 
@@ -284,6 +361,8 @@ impl Router {
 mod tests {
     use super::*;
     use crate::geometry::Rect;
+
+    const ME: NodeId = 1;
 
     fn screen(width: i32, height: i32) -> Screen {
         Screen { monitors: vec![Rect { left: 0, top: 0, right: width, bottom: height }] }
@@ -294,10 +373,22 @@ mod tests {
     fn key(vk: u16) -> Key {
         Key { scan: vk, extended: false, vk }
     }
+    /// Three computers in a row: this one, then 2, then 3.
     fn router() -> Router {
-        let mut router = Router::new(screen(1920, 1080));
-        router.add_peer(1, "laptop", Side::Right, screen(1280, 720)).unwrap();
+        let mut layout = Layout::default();
+        layout.upsert(ME, "desk", &screen(1920, 1080));
+        layout.upsert(2, "laptop", &screen(1280, 1080));
+        layout.upsert(3, "tv", &screen(1000, 1080));
+        let mut router = Router::new(ME, layout, Switching::default(), Control::default());
+        router.set_online(2, true);
+        router.set_online(3, true);
         router
+    }
+    fn local(router: &mut Router, x: i32, y: i32) -> Outcome {
+        router.local_move(p(x, y), Instant::now(), || false)
+    }
+    fn remote(router: &mut Router, dx: i32) -> Outcome {
+        router.remote_move(dx, 0, Instant::now())
     }
     fn hold_hotkey_modifiers(router: &mut Router) {
         for vk in [VK_CTRL[1], VK_ALT[1], VK_SHIFT[1]] {
@@ -306,95 +397,118 @@ mod tests {
     }
 
     #[test]
-    fn crosses_at_the_matching_height_and_returns() {
+    fn passes_through_a_row_of_computers_and_back() {
         let mut router = router();
-        let outcome = router.local_move(p(1919, 540));
-        assert!(outcome.swallow);
-        assert_eq!(outcome.actions[0], Action::Park);
-        assert_eq!(outcome.actions[1], Action::Send(1, Message::Move(p(2, 360))));
-
-        let outcome = router.remote_move(-50, 0);
-        assert_eq!(outcome.actions[0], Action::Send(1, Message::Leave));
-        assert_eq!(outcome.actions[1], Action::Unpark(p(1917, 540)));
-        assert!(!router.local_move(p(1917, 540)).swallow, "must not bounce back");
+        let outcome = local(&mut router, 1919, 540);
+        assert_eq!(outcome.actions, vec![Action::Park, Action::Send(2, Message::Enter(p(2, 540)))]);
+        let outcome = remote(&mut router, 5000);
+        assert_eq!(
+            outcome.actions,
+            vec![Action::Send(2, Message::Leave), Action::Send(3, Message::Enter(p(2, 540)))]
+        );
+        remote(&mut router, -50);
+        assert_eq!(router.controlling(), Some(2));
+        let outcome = remote(&mut router, -5000);
+        assert_eq!(outcome.actions, vec![Action::Send(2, Message::Leave), Action::Unpark(p(1917, 540))]);
+        assert!(!local(&mut router, 1917, 540).swallow, "must not bounce back");
     }
 
     #[test]
-    fn edges_without_a_peer_and_corners_do_not_switch() {
+    fn free_edges_corners_and_full_screen_do_not_switch() {
         let mut router = router();
-        assert!(!router.local_move(p(0, 540)).swallow);
-        assert!(!router.local_move(p(1919, 3)).swallow);
-        assert!(!router.is_remote());
+        assert!(!local(&mut router, 0, 540).swallow);
+        assert!(!local(&mut router, 1919, 3).swallow);
+        assert!(!router.local_move(p(1919, 540), Instant::now(), || true).swallow);
+        assert_eq!(router.controlling(), None);
     }
 
     #[test]
-    fn far_edge_of_the_peer_stops_the_pointer() {
+    fn offline_computers_are_skipped() {
         let mut router = router();
-        router.local_move(p(1919, 540));
-        let outcome = router.remote_move(9000, 0);
-        assert_eq!(outcome.actions, vec![Action::Send(1, Message::Move(p(1279, 360)))]);
+        router.set_online(2, false);
+        assert!(!local(&mut router, 1919, 540).swallow);
+    }
+
+    #[test]
+    fn edge_delay_needs_a_sustained_push() {
+        let mut router = router();
+        router.switching.edge_delay_ms = 200;
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        assert!(!router.local_move(p(1919, 540), at(0), || false).swallow);
+        assert!(!router.local_move(p(1900, 540), at(100), || false).swallow);
+        assert!(!router.local_move(p(1919, 540), at(250), || false).swallow, "timer restarted");
+        assert!(router.local_move(p(1919, 541), at(460), || false).swallow);
+    }
+
+    #[test]
+    fn modifier_is_required_when_configured() {
+        let mut router = router();
+        router.switching.modifier = Modifier::Ctrl;
+        assert!(!local(&mut router, 1919, 540).swallow);
+        router.key(key(VK_CTRL[1]), true);
+        assert!(local(&mut router, 1919, 540).swallow);
+    }
+
+    #[test]
+    fn slow_pointer_speed_keeps_small_movements() {
+        let mut router = router();
+        router.control.pointer_speed = 0.25;
+        local(&mut router, 1919, 540);
+        for _ in 0..8 {
+            remote(&mut router, 1);
+        }
+        let outcome = remote(&mut router, 0);
+        assert_eq!(outcome.actions, vec![Action::Send(2, Message::Move(p(4, 540)))]);
     }
 
     #[test]
     fn does_not_switch_while_dragging() {
         let mut router = router();
         router.button(Button::Left, true);
-        assert!(!router.local_move(p(1919, 540)).swallow);
+        assert!(!local(&mut router, 1919, 540).swallow);
         router.button(Button::Left, false);
-        assert!(router.local_move(p(1919, 540)).swallow);
+        assert!(local(&mut router, 1919, 540).swallow);
 
         router.button(Button::Left, true);
-        router.remote_move(-500, 0);
-        assert!(router.is_remote());
+        remote(&mut router, -500);
+        assert_eq!(router.controlling(), Some(2));
         router.button(Button::Left, false);
-        router.remote_move(-500, 0);
-        assert!(!router.is_remote());
+        remote(&mut router, -500);
+        assert_eq!(router.controlling(), None);
     }
 
     #[test]
     fn key_held_across_a_switch_is_released_where_it_was_pressed() {
         let mut router = router();
         router.key(key(0x41), true);
-        router.local_move(p(1919, 540));
-        assert!(!router.key(key(0x41), false).swallow, "release belongs to the host");
-        assert!(router.key(key(0x41), true).swallow, "next press belongs to the peer");
+        local(&mut router, 1919, 540);
+        assert!(!router.key(key(0x41), false).swallow, "release belongs here");
+        assert!(router.key(key(0x41), true).swallow, "next press belongs to the other computer");
     }
 
     #[test]
-    fn hotkeys_switch_and_return() {
+    fn hotkeys_step_through_the_row_and_return() {
         let mut router = router();
         hold_hotkey_modifiers(&mut router);
-        assert!(router.key(key(VK_RIGHT), true).swallow);
-        assert!(router.is_remote());
-        router.key(key(VK_BACK), true);
-        assert!(!router.is_remote());
         router.key(key(VK_LEFT), true);
-        assert!(!router.is_remote(), "no peer on the left");
-    }
-
-    #[test]
-    fn lock_keeps_the_pointer_on_one_screen() {
-        let mut router = router();
-        hold_hotkey_modifiers(&mut router);
+        assert_eq!(router.controlling(), None, "nothing on the left");
+        router.key(key(VK_RIGHT), true);
+        assert_eq!(router.controlling(), Some(2));
+        router.key(key(VK_RIGHT), true);
+        assert_eq!(router.controlling(), Some(3));
+        router.key(key(VK_BACK), true);
+        assert_eq!(router.controlling(), None);
         router.key(key(VK_L), true);
-        assert!(!router.local_move(p(1919, 540)).swallow);
-        router.key(key(VK_L), true);
-        assert!(router.local_move(p(1919, 540)).swallow);
+        assert!(!local(&mut router, 1919, 540).swallow, "locked");
     }
 
     #[test]
-    fn losing_the_active_peer_returns_control() {
+    fn losing_the_active_computer_returns_control() {
         let mut router = router();
-        router.local_move(p(1919, 540));
-        let actions = router.remove_peer(1);
-        assert!(actions.contains(&Action::Unpark(p(1917, 540))));
-        assert!(!router.local_move(p(1919, 540)).swallow);
-    }
-
-    #[test]
-    fn a_side_belongs_to_one_computer() {
-        let mut router = router();
-        assert!(router.add_peer(2, "other", Side::Right, screen(800, 600)).is_err());
-        assert!(router.add_peer(3, "laptop", Side::Right, screen(800, 600)).is_ok());
+        local(&mut router, 1919, 540);
+        let actions = router.set_online(2, false);
+        assert!(actions.contains(&Action::Unpark(p(1911, 540))), "{actions:?}");
+        assert_eq!(router.controlling(), None);
     }
 }

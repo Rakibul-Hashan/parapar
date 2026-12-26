@@ -1,19 +1,23 @@
 //! Encrypted transport and LAN discovery.
 //!
-//! Every connection uses the Noise protocol with a pre-shared key: a computer
-//! without the pairing code cannot connect, read traffic or inject input, and
-//! each session has fresh keys (forward secrecy).
+//! Every connection uses the Noise protocol with the group key as pre-shared
+//! key: a computer that was never paired cannot connect, read traffic or inject
+//! input, and each session has fresh keys (forward secrecy).
+use crate::layout::NodeId;
 use crate::protocol::Message;
-use anyhow::{bail, ensure, Context, Result};
+use crate::settings::GroupKey;
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use snow::StatelessTransportState;
 use std::collections::VecDeque;
 use std::io::{ErrorKind, Read, Write};
-use std::net::{Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const NOISE: &str = "Noise_NNpsk0_25519_ChaChaPoly_BLAKE2s";
-const PROLOGUE: &[u8] = b"parapar/1";
+const PROLOGUE: &[u8] = b"parapar/2";
 const MAX_FRAME: usize = 65535;
 const TAG: usize = 16;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -22,6 +26,11 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 pub const LINK_TIMEOUT: Duration = Duration::from_secs(4);
 /// Far more than a healthy link ever queues; reaching it means it has stalled.
 const MAX_QUEUED: usize = 4096;
+/// Clipboard chunks waiting per connection; senders block beyond this.
+const MAX_BULK: usize = 4;
+/// Clipboard data shares the connection with input. A small socket buffer keeps
+/// it from piling up in front of the next mouse movement.
+const SEND_BUFFER: usize = 64 * 1024;
 
 pub enum Handshake {
     Initiator,
@@ -43,6 +52,7 @@ struct Sender {
 /// Authenticates the connection and starts its writer thread.
 pub fn secure(mut stream: TcpStream, key: &[u8; 32], role: Handshake) -> Result<(Receiver, Outbox)> {
     stream.set_nodelay(true)?;
+    socket2::SockRef::from(&stream).set_send_buffer_size(SEND_BUFFER)?;
     stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT))?;
     stream.set_write_timeout(Some(LINK_TIMEOUT))?;
 
@@ -58,7 +68,7 @@ pub fn secure(mut stream: TcpStream, key: &[u8; 32], role: Handshake) -> Result<
         Handshake::Responder => builder.build_responder()?,
     };
     let frame = read_frame(&mut stream)?;
-    state.read_message(&frame, &mut buffer).context("the pairing code does not match")?;
+    state.read_message(&frame, &mut buffer).context("the other computer has a different key")?;
     if !state.is_handshake_finished() {
         let n = state.write_message(&[], &mut buffer)?;
         write_frame(&mut stream, &buffer[..n])?;
@@ -93,14 +103,14 @@ impl Sender {
 }
 
 /// One write per frame, so each input event leaves in a single packet.
-fn write_frame(stream: &mut TcpStream, data: &[u8]) -> Result<()> {
+pub fn write_frame(stream: &mut TcpStream, data: &[u8]) -> Result<()> {
     let mut packet = Vec::with_capacity(data.len() + 2);
     packet.extend_from_slice(&u16::try_from(data.len())?.to_be_bytes());
     packet.extend_from_slice(data);
     Ok(stream.write_all(&packet)?)
 }
 
-fn read_frame(stream: &mut TcpStream) -> Result<Vec<u8>> {
+pub fn read_frame(stream: &mut TcpStream) -> Result<Vec<u8>> {
     let mut length = [0u8; 2];
     stream.read_exact(&mut length).map_err(describe_read_error)?;
     let mut data = vec![0u8; usize::from(u16::from_be_bytes(length))];
@@ -130,6 +140,7 @@ pub struct Outbox {
 struct Queue {
     input: VecDeque<Message>,
     bulk: VecDeque<Message>,
+    transfer: u64,
     closed: bool,
 }
 
@@ -154,15 +165,33 @@ impl Outbox {
         let (queue, ready) = &*self.shared;
         let mut queue = queue.lock().unwrap();
         queue.push(message);
-        ready.notify_one();
+        ready.notify_all();
     }
 
-    /// Replaces any clipboard transfer that is still waiting.
-    pub fn send_clipboard(&self, messages: Vec<Message>) {
+    /// Starts a clipboard transfer and cancels the one in progress, if any.
+    pub fn start_bulk(&self) -> u64 {
+        let (queue, room) = &*self.shared;
+        let mut queue = queue.lock().unwrap();
+        queue.bulk.clear();
+        queue.transfer += 1;
+        room.notify_all();
+        queue.transfer
+    }
+
+    /// Waits for room, then queues one message of a transfer. Returns false if
+    /// the transfer was cancelled or the connection closed.
+    pub fn send_bulk(&self, transfer: u64, message: Message) -> bool {
         let (queue, ready) = &*self.shared;
         let mut queue = queue.lock().unwrap();
-        queue.bulk = messages.into();
-        ready.notify_one();
+        while queue.transfer == transfer && !queue.closed && queue.bulk.len() >= MAX_BULK {
+            queue = ready.wait(queue).unwrap();
+        }
+        if queue.transfer != transfer || queue.closed {
+            return false;
+        }
+        queue.bulk.push_back(message);
+        ready.notify_all();
+        true
     }
 
     pub fn close(&self) {
@@ -183,6 +212,7 @@ impl Outbox {
                 return None;
             }
             if let Some(message) = queue.bulk.pop_front() {
+                ready.notify_all();
                 return Some(message);
             }
             queue = ready.wait(queue).unwrap();
@@ -205,46 +235,108 @@ impl Queue {
     }
 }
 
-const DISCOVER: &[u8] = b"PARAPAR-DISCOVER-1";
-const ANNOUNCE: &[u8] = b"PARAPAR-HOST-1";
+const ANNOUNCE_PREFIX: &[u8] = b"PARAPAR2";
 
-/// Answers discovery broadcasts. It reveals only that a host exists; proving
-/// identity is left to the handshake.
-pub fn answer_discovery(port: u16) -> Result<()> {
-    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port))?;
-    let mut buffer = [0u8; 64];
-    loop {
-        // Windows reports errors here for earlier replies nobody received.
-        let Ok((n, from)) = socket.recv_from(&mut buffer) else {
-            std::thread::sleep(Duration::from_millis(50));
-            continue;
-        };
-        if &buffer[..n] == DISCOVER {
-            let _ = socket.send_to(ANNOUNCE, from);
+/// Broadcast every few seconds so computers on the same network find each other.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Announcement {
+    pub id: NodeId,
+    pub name: String,
+    pub port: u16,
+    group: [u8; 8],
+}
+
+impl Announcement {
+    pub fn new(id: NodeId, name: &str, port: u16, key: &GroupKey) -> Self {
+        Self { id, name: name.chars().take(60).collect(), port, group: group_tag(key, id) }
+    }
+
+    /// Only a hint for the user interface; the handshake is what proves it.
+    pub fn is_in_group(&self, key: &GroupKey) -> bool {
+        self.group == group_tag(key, self.id)
+    }
+
+    fn encode(&self) -> Vec<u8> {
+        let mut packet = ANNOUNCE_PREFIX.to_vec();
+        packet.extend(postcard::to_stdvec(self).expect("announcements always serialise"));
+        packet
+    }
+
+    fn decode(packet: &[u8]) -> Option<Self> {
+        postcard::from_bytes(packet.strip_prefix(ANNOUNCE_PREFIX)?).ok()
+    }
+}
+
+fn group_tag(key: &GroupKey, id: NodeId) -> [u8; 8] {
+    let hash = Sha256::new()
+        .chain_update(b"parapar group tag")
+        .chain_update(key.0)
+        .chain_update(id.to_le_bytes())
+        .finalize();
+    hash[..8].try_into().expect("a hash is longer than eight bytes")
+}
+
+pub struct Discovery {
+    socket: UdpSocket,
+    port: u16,
+}
+
+impl Discovery {
+    pub fn new(port: u16) -> Result<Self> {
+        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port))?;
+        socket.set_broadcast(true)?;
+        Ok(Self { socket, port })
+    }
+
+    /// Sends to every network this computer is on. The general broadcast
+    /// address alone would reach only one of them.
+    pub fn announce(&self, announcement: &Announcement) {
+        let packet = announcement.encode();
+        let mut targets = vec![Ipv4Addr::BROADCAST];
+        for interface in if_addrs::get_if_addrs().unwrap_or_default() {
+            if let if_addrs::IfAddr::V4(address) = interface.addr {
+                if !address.ip.is_loopback() {
+                    let broadcast = u32::from(address.ip) | !u32::from(address.netmask);
+                    targets.push(Ipv4Addr::from(broadcast));
+                }
+            }
+        }
+        for target in targets {
+            let _ = self.socket.send_to(&packet, (target, self.port));
+        }
+    }
+
+    /// Waits for the next announcement.
+    pub fn receive(&self) -> (Announcement, IpAddr) {
+        let mut buffer = [0u8; 512];
+        loop {
+            match self.socket.recv_from(&mut buffer) {
+                Ok((n, from)) => {
+                    if let Some(announcement) = Announcement::decode(&buffer[..n]) {
+                        return (announcement, from.ip());
+                    }
+                }
+                // Windows reports errors here for earlier packets nobody received.
+                Err(_) => std::thread::sleep(Duration::from_millis(50)),
+            }
         }
     }
 }
 
-/// Addresses of all hosts that answer within one second.
-pub fn discover(port: u16) -> Result<Vec<SocketAddr>> {
-    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
-    socket.set_broadcast(true)?;
-    socket.set_read_timeout(Some(Duration::from_millis(200)))?;
-    socket.send_to(DISCOVER, (Ipv4Addr::BROADCAST, port))?;
-    let deadline = Instant::now() + Duration::from_secs(1);
-    let mut hosts = Vec::new();
-    let mut buffer = [0u8; 64];
-    while Instant::now() < deadline {
-        if let Ok((n, from)) = socket.recv_from(&mut buffer) {
-            if &buffer[..n] == ANNOUNCE && !hosts.contains(&from) {
-                hosts.push(from);
-            }
-        }
-    }
-    if hosts.is_empty() {
-        bail!("no host found on this network; set `host_address` if it is on another subnet");
-    }
-    Ok(hosts)
+pub fn local_addresses() -> Vec<Ipv4Addr> {
+    if_addrs::get_if_addrs()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|interface| match interface.ip() {
+            IpAddr::V4(ip) if !ip.is_loopback() && !ip.is_link_local() => Some(ip),
+            _ => None,
+        })
+        .collect()
+}
+
+pub fn connect(address: SocketAddr) -> Result<TcpStream> {
+    TcpStream::connect_timeout(&address, Duration::from_secs(3))
+        .with_context(|| format!("cannot reach {address}"))
 }
 
 #[cfg(test)]
@@ -275,6 +367,28 @@ mod tests {
         let (client, server) = connect([7; 32], [8; 32]);
         assert!(client.is_err());
         assert!(server.is_err());
+    }
+
+    #[test]
+    fn a_new_transfer_cancels_the_old_one() {
+        let (client, server) = connect([7; 32], [7; 32]);
+        let (_receiver, outbox) = client.unwrap();
+        let old = outbox.start_bulk();
+        assert!(outbox.send_bulk(old, Message::ClipEnd));
+        let new = outbox.start_bulk();
+        assert!(!outbox.send_bulk(old, Message::ClipEnd));
+        assert!(outbox.send_bulk(new, Message::ClipEnd));
+        drop(server);
+    }
+
+    #[test]
+    fn announcements_show_the_group_only_to_members() {
+        let (ours, theirs) = (GroupKey([1; 32]), GroupKey([2; 32]));
+        let sent = Announcement::new(5, "desk", 47810, &ours);
+        let received = Announcement::decode(&sent.encode()).unwrap();
+        assert_eq!(received, sent);
+        assert!(received.is_in_group(&ours) && !received.is_in_group(&theirs));
+        assert_eq!(Announcement::decode(b"something else"), None);
     }
 
     #[test]
