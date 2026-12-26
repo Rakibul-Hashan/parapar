@@ -324,14 +324,29 @@ impl Discovery {
 }
 
 pub fn local_addresses() -> Vec<Ipv4Addr> {
-    if_addrs::get_if_addrs()
+    let mut addresses: Vec<Ipv4Addr> = if_addrs::get_if_addrs()
         .unwrap_or_default()
         .into_iter()
         .filter_map(|interface| match interface.ip() {
             IpAddr::V4(ip) if !ip.is_loopback() && !ip.is_link_local() => Some(ip),
             _ => None,
         })
-        .collect()
+        .collect();
+    if addresses.is_empty() {
+        addresses.extend(outgoing_address());
+    }
+    addresses
+}
+
+/// The address used to reach other networks. Choosing a target for a UDP
+/// socket sends nothing.
+fn outgoing_address() -> Option<Ipv4Addr> {
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    socket.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).ok()?;
+    match socket.local_addr().ok()?.ip() {
+        IpAddr::V4(ip) if !ip.is_unspecified() => Some(ip),
+        _ => None,
+    }
 }
 
 pub fn connect(address: SocketAddr) -> Result<TcpStream> {
@@ -345,7 +360,9 @@ mod tests {
     use crate::geometry::Point;
     use std::net::TcpListener;
 
-    fn connect(client_key: [u8; 32], server_key: [u8; 32]) -> (Result<(Receiver, Outbox)>, Result<(Receiver, Outbox)>) {
+    type Secured = Result<(Receiver, Outbox)>;
+
+    fn connect(client_key: [u8; 32], server_key: [u8; 32]) -> (Secured, Secured) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let client = std::thread::spawn(move || {

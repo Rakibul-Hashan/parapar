@@ -110,6 +110,7 @@ pub struct Computer {
 pub struct Snapshot {
     pub computers: Vec<Computer>,
     pub nearby: Vec<(String, SocketAddr)>,
+    pub addresses: Vec<String>,
     pub controlled_by: Option<String>,
     pub locked: bool,
     pub transfer: Option<(bool, String, Progress)>,
@@ -177,7 +178,14 @@ impl Engine {
             }
             Err(error) => self.lock().network_error = Some(format!("Port {port} is not available: {error}")),
         }
-        let discovery = Discovery::new(port).ok().map(Arc::new);
+        let discovery = match Discovery::new(port) {
+            Ok(discovery) => Some(Arc::new(discovery)),
+            Err(error) => {
+                let problem = format!("Computers nearby cannot be found, UDP port {port} is not available: {error}");
+                self.lock().network_error.get_or_insert(problem);
+                None
+            }
+        };
         if let Some(discovery) = discovery.clone() {
             let engine = self.clone();
             std::thread::spawn(move || engine.listen(&discovery));
@@ -244,7 +252,7 @@ impl Engine {
         self.lock().settings.clone()
     }
 
-    /// Applies edited settings. The id, key, layout and port in use stay as they are.
+    /// Applies edited settings. The id, key, addresses and layout have their own methods.
     pub fn update_settings(&self, edited: &Settings) {
         let mut state = self.lock();
         let name = printable(edited.name.trim());
@@ -253,7 +261,6 @@ impl Engine {
         current.switching = edited.switching.clone();
         current.control = edited.control.clone();
         current.exchange = edited.exchange.clone();
-        current.addresses = edited.addresses.clone();
         current.port = edited.port;
         if !name.is_empty() {
             current.name = name;
@@ -264,6 +271,21 @@ impl Engine {
         drop(state);
         self.refresh_own_screen();
         (self.changed)();
+    }
+
+    /// Remembers a computer that discovery cannot find.
+    pub fn add_address(&self, address: String) {
+        let mut state = self.lock();
+        if !state.settings.addresses.contains(&address) {
+            state.settings.addresses.push(address);
+            state.unsaved = true;
+        }
+    }
+
+    pub fn remove_address(&self, address: &str) {
+        let mut state = self.lock();
+        state.settings.addresses.retain(|known| known != address);
+        state.unsaved = true;
     }
 
     pub fn save_now(&self) {
@@ -314,6 +336,7 @@ impl Engine {
         Snapshot {
             computers,
             nearby,
+            addresses: state.settings.addresses.clone(),
             controlled_by: state.controlled_by.map(name),
             locked: state.router.locked,
             transfer: state.transfers.iter().next().map(|(&(id, sending), &p)| (sending, name(id), p)),
@@ -749,7 +772,11 @@ impl Engine {
                 for (id, outbox) in &links {
                     let (engine, prepared) = (&engine, &prepared);
                     scope.spawn(move || {
-                        let _ = prepared.send(outbox, |progress| engine.show_transfer((*id, true), Some(progress)));
+                        let sent =
+                            prepared.send(outbox, |progress| engine.show_transfer((*id, true), Some(progress)));
+                        if let Err(error) = sent {
+                            engine.notify(format!("The clipboard was not shared: {error}"));
+                        }
                         engine.show_transfer((*id, true), None);
                     });
                 }
@@ -873,10 +900,7 @@ impl Engine {
             });
             if result.is_ok() && !is_nearby {
                 // Discovery does not reach it, so remember where it is.
-                let mut state = engine.lock();
-                if !state.settings.addresses.contains(&target) {
-                    state.settings.addresses.push(target);
-                }
+                engine.add_address(target);
             }
             let joined = result.is_ok();
             engine.finish_pairing(result);

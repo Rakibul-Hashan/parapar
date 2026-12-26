@@ -131,22 +131,35 @@ impl Prepared {
         Ok(())
     }
 
-    /// Sends everything, waiting for the network as needed. Stops early if a
-    /// newer transfer starts or the connection closes.
-    pub fn send(&self, outbox: &Outbox, mut progress: impl FnMut(Progress)) -> Result<()> {
+    /// Sends everything, waiting for the network as needed. Stops early, without
+    /// an error, if a newer transfer starts or the connection closes.
+    pub fn send(&self, outbox: &Outbox, progress: impl FnMut(Progress)) -> Result<()> {
         let transfer = outbox.start_bulk();
-        let send = |message| {
-            if outbox.send_bulk(transfer, message) { Ok(()) } else { bail!("the transfer was replaced") }
-        };
-        send(Message::ClipStart { kind: self.kind, total: self.total })?;
+        let result = self.send_parts(outbox, transfer, progress);
+        if result.is_err() {
+            // An empty transfer makes the other side drop the unfinished one.
+            outbox.send_bulk(transfer, Message::ClipStart { kind: ClipKind::Formats, total: 0 });
+        }
+        result
+    }
+
+    fn send_parts(&self, outbox: &Outbox, transfer: u64, mut progress: impl FnMut(Progress)) -> Result<()> {
+        let send = |message| outbox.send_bulk(transfer, message);
+        if !send(Message::ClipStart { kind: self.kind, total: self.total }) {
+            return Ok(());
+        }
         let mut done = 0;
         for chunk in self.data.chunks(CHUNK) {
-            send(Message::ClipData(chunk.to_vec()))?;
+            if !send(Message::ClipData(chunk.to_vec())) {
+                return Ok(());
+            }
             done += chunk.len() as u64;
             progress(Progress { done, total: self.total });
         }
         for entry in &self.files {
-            send(Message::ClipFile { path: entry.path.clone(), folder: entry.folder })?;
+            if !send(Message::ClipFile { path: entry.path.clone(), folder: entry.folder }) {
+                return Ok(());
+            }
             if entry.folder {
                 continue;
             }
@@ -158,12 +171,15 @@ impl Prepared {
                     break;
                 }
                 chunk.truncate(n);
-                send(Message::ClipData(chunk))?;
+                if !send(Message::ClipData(chunk)) {
+                    return Ok(());
+                }
                 done += n as u64;
                 progress(Progress { done, total: self.total });
             }
         }
-        send(Message::ClipEnd)
+        send(Message::ClipEnd);
+        Ok(())
     }
 }
 

@@ -1,29 +1,40 @@
 //! Windows input capture, injection and clipboard.
 use super::{InputEvent, Platform, PointerCommand};
+use crate::clipboard::{Content, Format};
 use crate::geometry::{Point, Rect, Screen};
 use crate::protocol::{Button, Key};
-use anyhow::{bail, Result};
+use anyhow::{bail, ensure, Result};
 use std::collections::VecDeque;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use windows_sys::core::BOOL;
 use windows_sys::Win32::Foundation::*;
-use windows_sys::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR};
+use windows_sys::Win32::Graphics::Dwm::*;
+use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::DataExchange::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Memory::*;
-use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+use windows_sys::Win32::System::Registry::*;
+use windows_sys::Win32::System::Threading::*;
 use windows_sys::Win32::UI::HiDpi::*;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
+use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
+const CF_DIB: u32 = 8;
 const CF_UNICODETEXT: u32 = 13;
+const CF_HDROP: u32 = 15;
+const DROPEFFECT_COPY: u32 = 1;
 /// Wakes the hook thread so that it runs queued pointer commands.
 const WM_POINTER_COMMAND: u32 = WM_APP + 1;
 /// Side of the invisible window that hides the parked pointer.
 const COVER_SIZE: i32 = 64;
+/// Opacity, out of 255, of the same window when it darkens the screens.
+const DIM_ALPHA: u8 = 150;
 
 type Handler = Box<dyn Fn(InputEvent) -> bool + Send + Sync>;
 
@@ -35,6 +46,7 @@ static COMMANDS: Mutex<VecDeque<PointerCommand>> = Mutex::new(VecDeque::new());
 pub struct WindowsPlatform;
 
 impl WindowsPlatform {
+    /// Create this before any window.
     pub fn new() -> Self {
         // Without this, coordinates are scaled on high-DPI monitors.
         unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
@@ -75,17 +87,30 @@ impl WindowsPlatform {
             let Some(command) = COMMANDS.lock().unwrap().pop_front() else { return };
             unsafe {
                 match command {
-                    PointerCommand::Park => {
+                    PointerCommand::Park { dim } => {
+                        let screen = self.screen_or_default();
                         // The centre leaves room to measure movement in every direction.
-                        let center = self.screen().monitors[0].center();
+                        let center = screen.monitors[0].center();
                         let half = COVER_SIZE / 2;
+                        let area = if dim {
+                            screen.bounds()
+                        } else {
+                            Rect {
+                                left: center.x - half,
+                                top: center.y - half,
+                                right: center.x + half,
+                                bottom: center.y + half,
+                            }
+                        };
+                        // Fully transparent windows are skipped by hit testing, so use alpha 1.
+                        SetLayeredWindowAttributes(cover, 0, if dim { DIM_ALPHA } else { 1 }, LWA_ALPHA);
                         SetWindowPos(
                             cover,
                             HWND_TOPMOST,
-                            center.x - half,
-                            center.y - half,
-                            COVER_SIZE,
-                            COVER_SIZE,
+                            area.left,
+                            area.top,
+                            area.width(),
+                            area.height(),
                             SWP_NOACTIVATE | SWP_SHOWWINDOW,
                         );
                         SetCursorPos(center.x, center.y);
@@ -106,12 +131,13 @@ impl Default for WindowsPlatform {
     }
 }
 
-/// A practically transparent window whose only job is to show no pointer.
+/// A window without a pointer, placed over the parked one to hide it.
 unsafe fn create_cover(module: HINSTANCE) -> Result<HWND> {
     let class = wide("ParaparCover");
     let definition = WNDCLASSW {
         lpfnWndProc: Some(cover_proc),
         hInstance: module,
+        hbrBackground: GetStockObject(BLACK_BRUSH),
         lpszClassName: class.as_ptr(),
         ..std::mem::zeroed()
     };
@@ -133,8 +159,6 @@ unsafe fn create_cover(module: HINSTANCE) -> Result<HWND> {
     if window.is_null() {
         bail!("cannot create a window: {}", std::io::Error::last_os_error());
     }
-    // Fully transparent windows are skipped by hit testing, so use alpha 1.
-    SetLayeredWindowAttributes(window, 0, 1, LWA_ALPHA);
     Ok(window)
 }
 
@@ -206,24 +230,49 @@ unsafe extern "system" fn keyboard_hook(code: i32, w: WPARAM, l: LPARAM) -> LRES
 }
 
 impl Platform for WindowsPlatform {
-    fn screen(&self) -> Screen {
+    fn screen(&self) -> Option<Screen> {
         unsafe extern "system" fn collect(_: HMONITOR, _: HDC, rect: *mut RECT, data: LPARAM) -> BOOL {
             let monitors = &mut *(data as *mut Vec<Rect>);
-            let r = &*rect;
-            monitors.push(Rect { left: r.left, top: r.top, right: r.right, bottom: r.bottom });
+            monitors.push(from_rect(&*rect));
             1
         }
         let mut monitors: Vec<Rect> = Vec::new();
         unsafe {
             EnumDisplayMonitors(null_mut(), null(), Some(collect), &mut monitors as *mut _ as LPARAM);
         }
-        if monitors.is_empty() {
-            // Happens briefly while displays are being switched or are asleep.
-            monitors.push(Rect { left: 0, top: 0, right: 1920, bottom: 1080 });
-        }
         // The primary monitor always contains the origin.
-        monitors.sort_by_key(|m| !m.contains(Point { x: 0, y: 0 }));
-        Screen { monitors }
+        monitors.sort_by_key(|m| (!m.contains(Point { x: 0, y: 0 }), m.left, m.top));
+        (!monitors.is_empty()).then_some(Screen { monitors })
+    }
+
+    fn is_full_screen_app_active(&self) -> bool {
+        unsafe {
+            let window = GetForegroundWindow();
+            if window.is_null() {
+                return false;
+            }
+            // The desktop itself also covers the whole screen.
+            let mut class = [0u16; 32];
+            let length = GetClassNameW(window, class.as_mut_ptr(), class.len() as i32);
+            let class = String::from_utf16_lossy(&class[..length.max(0) as usize]);
+            if matches!(class.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "#32769") {
+                return false;
+            }
+            let mut area: RECT = std::mem::zeroed();
+            GetWindowRect(window, &mut area);
+            let area = from_rect(&area);
+            // Maximised windows with a title bar leave the caption style on.
+            let has_caption = GetWindowLongW(window, GWL_STYLE) as u32 & WS_CAPTION == WS_CAPTION;
+            !has_caption
+                && self.screen().is_some_and(|screen| {
+                    screen.monitors.iter().any(|m| {
+                        area.left <= m.left
+                            && area.top <= m.top
+                            && area.right >= m.right
+                            && area.bottom >= m.bottom
+                    })
+                })
+        }
     }
 
     fn pointer(&self, command: PointerCommand) {
@@ -232,7 +281,7 @@ impl Platform for WindowsPlatform {
     }
 
     fn move_to(&self, point: Point) {
-        let bounds = self.screen().bounds();
+        let bounds = self.screen_or_default().bounds();
         let (dx, dy) = bounds.normalise(bounds.clamp(point));
         send_mouse(dx, dy, 0, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK);
     }
@@ -290,43 +339,131 @@ impl Platform for WindowsPlatform {
         unsafe { GetClipboardSequenceNumber() }
     }
 
-    fn clipboard_text(&self) -> Option<String> {
+    fn read_clipboard(&self) -> Option<Content> {
         let _clipboard = OpenedClipboard::open()?;
         unsafe {
             if clipboard_is_private() {
                 return None;
             }
-            let handle = GetClipboardData(CF_UNICODETEXT);
-            let data = GlobalLock(handle) as *const u16;
-            if data.is_null() {
-                return None;
+            let files = read_files(GetClipboardData(CF_HDROP));
+            if !files.is_empty() {
+                return Some(Content::Files(files));
             }
-            let units = std::slice::from_raw_parts(data, GlobalSize(handle) / 2);
-            let length = units.iter().position(|&unit| unit == 0).unwrap_or(units.len());
-            let text = String::from_utf16_lossy(&units[..length]);
-            GlobalUnlock(handle);
-            Some(text)
+            let mut formats = Vec::new();
+            for format in [Format::Text, Format::Html, Format::RichText] {
+                if let Some(data) = read_memory(GetClipboardData(format_id(format))) {
+                    formats.push((format, data));
+                }
+            }
+            // Office offers copied text as a picture too; that is not worth sending.
+            if !formats.iter().any(|(format, _)| *format == Format::Text) {
+                if let Some(data) = read_memory(GetClipboardData(CF_DIB)) {
+                    formats.push((Format::Image, data));
+                }
+            }
+            (!formats.is_empty()).then_some(Content::Formats(formats))
         }
     }
 
-    fn set_clipboard_text(&self, text: &str) {
-        let units = wide(text);
+    fn write_clipboard(&self, content: &Content) {
         let Some(_clipboard) = OpenedClipboard::open() else { return };
         unsafe {
-            let handle = GlobalAlloc(GMEM_MOVEABLE, units.len() * 2);
-            let data = GlobalLock(handle) as *mut u16;
-            if data.is_null() {
-                return;
-            }
-            std::ptr::copy_nonoverlapping(units.as_ptr(), data, units.len());
-            GlobalUnlock(handle);
             EmptyClipboard();
-            // On success the clipboard owns the memory.
-            if SetClipboardData(CF_UNICODETEXT, handle).is_null() {
-                GlobalFree(handle);
+            match content {
+                Content::Formats(formats) => {
+                    for (format, data) in formats {
+                        write_memory(format_id(*format), data);
+                    }
+                }
+                Content::Files(files) => {
+                    write_memory(CF_HDROP, &drop_list(files));
+                    let effect = RegisterClipboardFormatW(wide("Preferred DropEffect").as_ptr());
+                    write_memory(effect, &DROPEFFECT_COPY.to_le_bytes());
+                }
             }
         }
     }
+}
+
+impl WindowsPlatform {
+    fn screen_or_default(&self) -> Screen {
+        self.screen().unwrap_or_else(|| Screen {
+            monitors: vec![Rect { left: 0, top: 0, right: 1920, bottom: 1080 }],
+        })
+    }
+}
+
+fn from_rect(r: &RECT) -> Rect {
+    Rect { left: r.left, top: r.top, right: r.right, bottom: r.bottom }
+}
+
+fn format_id(format: Format) -> u32 {
+    let registered = |name: &str| unsafe { RegisterClipboardFormatW(wide(name).as_ptr()) };
+    match format {
+        Format::Text => CF_UNICODETEXT,
+        Format::Image => CF_DIB,
+        Format::Html => registered("HTML Format"),
+        Format::RichText => registered("Rich Text Format"),
+    }
+}
+
+unsafe fn read_memory(handle: HANDLE) -> Option<Vec<u8>> {
+    if handle.is_null() {
+        return None;
+    }
+    let data = GlobalLock(handle) as *const u8;
+    if data.is_null() {
+        return None;
+    }
+    let bytes = std::slice::from_raw_parts(data, GlobalSize(handle)).to_vec();
+    GlobalUnlock(handle);
+    (!bytes.is_empty()).then_some(bytes)
+}
+
+unsafe fn write_memory(format: u32, bytes: &[u8]) {
+    // Text must end with a zero, which the sender may have left out.
+    let is_binary = matches!(format, CF_DIB | CF_HDROP);
+    let missing_end = if is_binary || bytes.ends_with(&[0, 0]) { 0 } else { 2 };
+    let handle = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, bytes.len() + missing_end);
+    let data = GlobalLock(handle) as *mut u8;
+    if data.is_null() {
+        return;
+    }
+    std::ptr::copy_nonoverlapping(bytes.as_ptr(), data, bytes.len());
+    GlobalUnlock(handle);
+    // On success the clipboard owns the memory.
+    if SetClipboardData(format, handle).is_null() {
+        GlobalFree(handle);
+    }
+}
+
+unsafe fn read_files(handle: HANDLE) -> Vec<PathBuf> {
+    if handle.is_null() {
+        return Vec::new();
+    }
+    let count = DragQueryFileW(handle, u32::MAX, null_mut(), 0);
+    (0..count)
+        .map(|i| {
+            let length = DragQueryFileW(handle, i, null_mut(), 0) as usize;
+            let mut buffer = vec![0u16; length + 1];
+            DragQueryFileW(handle, i, buffer.as_mut_ptr(), buffer.len() as u32);
+            std::ffi::OsString::from_wide(&buffer[..length]).into()
+        })
+        .collect()
+}
+
+/// A DROPFILES header followed by the paths, each ending in a zero, and one more zero.
+fn drop_list(files: &[PathBuf]) -> Vec<u8> {
+    const HEADER: u32 = 20;
+    let mut bytes = Vec::new();
+    for field in [HEADER, 0, 0, 0, 1] {
+        bytes.extend(field.to_le_bytes());
+    }
+    for file in files {
+        bytes.extend(file.as_os_str().encode_wide().chain(Some(0)).flat_map(u16::to_le_bytes));
+    }
+    bytes.extend([0, 0]);
+    bytes
 }
 
 fn send_mouse(dx: i32, dy: i32, data: i32, flags: MOUSE_EVENT_FLAGS) {
@@ -384,4 +521,126 @@ impl Drop for OpenedClipboard {
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(Some(0)).collect()
+}
+
+// ----- Application services -----
+
+const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+const APP_NAME: &str = "Parapar";
+
+pub fn starts_with_windows() -> bool {
+    unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            wide(RUN_KEY).as_ptr(),
+            wide(APP_NAME).as_ptr(),
+            RRF_RT_REG_SZ,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+        ) == ERROR_SUCCESS
+    }
+}
+
+pub fn set_starts_with_windows(enabled: bool) -> Result<()> {
+    let (key, name) = (wide(RUN_KEY), wide(APP_NAME));
+    let status = unsafe {
+        if enabled {
+            let command = wide(&format!("\"{}\" --hidden", std::env::current_exe()?.display()));
+            let size = (command.len() * 2) as u32;
+            RegSetKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), REG_SZ, command.as_ptr().cast(), size)
+        } else {
+            RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr())
+        }
+    };
+    ensure!(status == ERROR_SUCCESS, "Windows refused the change (error {status})");
+    Ok(())
+}
+
+pub fn is_elevated() -> bool {
+    unsafe { IsUserAnAdmin() != 0 }
+}
+
+/// Starts a second copy that replaces this one. Fails if the user declines
+/// the administrator prompt.
+pub fn start_replacement(as_administrator: bool, arguments: &str) -> Result<()> {
+    let verb = wide(if as_administrator { "runas" } else { "open" });
+    let program = wide(&std::env::current_exe()?.display().to_string());
+    let arguments = wide(&format!("--replace {arguments}"));
+    let result = unsafe {
+        ShellExecuteW(null_mut(), verb.as_ptr(), program.as_ptr(), arguments.as_ptr(), null(), SW_SHOWNORMAL)
+    };
+    ensure!(result as isize > 32, "the new copy did not start");
+    Ok(())
+}
+
+/// Makes sure only one copy runs per user session.
+pub struct SingleInstance {
+    show_request: HANDLE,
+}
+
+// SAFETY: event handles may be used from any thread.
+unsafe impl Send for SingleInstance {}
+
+impl SingleInstance {
+    /// None if another copy is running; that copy is asked to show its window.
+    /// With `wait`, gives the other copy time to exit first.
+    pub fn acquire(wait: bool) -> Option<Self> {
+        let event_name = wide("Local\\Parapar.Show");
+        for attempt in 0.. {
+            unsafe {
+                let event = CreateEventW(null(), 0, 0, event_name.as_ptr());
+                if GetLastError() != ERROR_ALREADY_EXISTS {
+                    return Some(Self { show_request: event });
+                }
+                if !wait || attempt >= 50 {
+                    SetEvent(event);
+                    CloseHandle(event);
+                    return None;
+                }
+                CloseHandle(event);
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        None
+    }
+
+    /// Blocks until another copy was started.
+    pub fn wait_for_show_request(&self) {
+        unsafe { WaitForSingleObject(self.show_request, INFINITE) };
+    }
+}
+
+/// A window that may be shown or hidden from any thread.
+#[derive(Clone, Copy)]
+pub struct MainWindow(pub isize);
+
+impl MainWindow {
+    pub fn show(self) {
+        let window = self.0 as HWND;
+        self.set_cloaked(false);
+        unsafe {
+            ShowWindowAsync(window, if IsIconic(window) != 0 { SW_RESTORE } else { SW_SHOW });
+            SetForegroundWindow(window);
+        }
+    }
+
+    pub fn hide(self) {
+        unsafe { ShowWindowAsync(self.0 as HWND, SW_HIDE) };
+    }
+
+    /// A cloaked window counts as visible but is not drawn on the screen.
+    pub fn set_cloaked(self, cloaked: bool) {
+        let value = BOOL::from(cloaked);
+        let size = std::mem::size_of::<BOOL>() as u32;
+        unsafe {
+            DwmSetWindowAttribute(self.0 as HWND, DWMWA_CLOAK as u32, &value as *const _ as *const _, size);
+        }
+    }
+}
+
+pub fn show_error(text: &str) {
+    unsafe {
+        MessageBoxW(null_mut(), wide(text).as_ptr(), wide(APP_NAME).as_ptr(), MB_OK | MB_ICONERROR);
+    }
 }

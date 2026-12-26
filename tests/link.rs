@@ -158,9 +158,7 @@ fn three_computers_share_one_layout_and_clipboard() {
     b.pair_with(&a);
     c.pair_with(&a);
     // b and c never met; here they find each other by address.
-    let mut settings = b.engine.settings();
-    settings.addresses.push(c.address.clone());
-    b.engine.update_settings(&settings);
+    b.engine.add_address(c.address.clone());
     eventually("b and c connected", || b.sees(&c) && c.sees(&b));
 
     b.engine.move_computer(c.id, Point { x: 0, y: -900 });
