@@ -65,7 +65,7 @@ that contain the accessibility permission in many countries, so start with the f
 3. On the phone, tap the PC and type the PIN that the PC shows.
 4. Tap **Show on PC** or **Control PC**.
 
-Android asks before every screen share. That is normal: choose **Start**.
+Android asks before every screen share. That is normal: allow it.
 
 To control the phone from the PC, install `Parapar-Android-Control.apk` and turn on **Parapar control** once: tap
 **Turn on** in the app, then choose it in the accessibility settings. If Android says "Restricted setting", close the

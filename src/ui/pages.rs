@@ -297,7 +297,7 @@ fn news_page(ui: &mut Ui, palette: &Palette) {
                 } else if let Some(item) = line.strip_prefix("- ") {
                     ui.horizontal_top(|ui| {
                         ui.label(RichText::new("•").color(palette.muted));
-                        ui.add(egui::Label::new(item.replace('`', "")).wrap());
+                        ui.add(egui::Label::new(item.replace("**", "").replace('`', "")).wrap());
                     });
                 } else {
                     ui.label(line);

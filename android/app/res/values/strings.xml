@@ -38,7 +38,7 @@
     <string name="unreachable">%1$s cannot be reached. Check that Parapar is open there and that both use the same network.</string>
     <string name="bad_address">This is not an IP address.</string>
     <string name="ended">The connection to %1$s ended.</string>
-    <string name="consent_needed">Nothing is shown yet. Tap “Show on PC” again and choose “Start” when Android asks about your screen. Android asks this every time.</string>
+    <string name="consent_needed">Nothing is shown yet. Tap “Show on PC” again, and allow it when Android asks about your screen. Android asks this every time.</string>
     <string name="screen_stopped">Android stopped sharing the screen, for example because it was locked.</string>
 
     <string name="channel">Screen sharing</string>
