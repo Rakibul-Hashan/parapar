@@ -13,13 +13,17 @@ const urbanist = localFont({
   display: 'swap',
 })
 
+// Vercel gives its address without the protocol.
+const vercelHost = process.env.VERCEL_PROJECT_PRODUCTION_URL
+const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? (vercelHost ? `https://${vercelHost}` : 'http://localhost:3000')
+
 const title = 'Parapar: one mouse and keyboard for all your PCs'
 const description =
   'Move your pointer from one Windows PC to the next, copy on one and paste on the other, and use your Android phone from your desk. Free download.'
 
 export const metadata: Metadata = {
   // Link previews need a full address. Next.js adds the base path, so only the host belongs here.
-  metadataBase: new URL(new URL(process.env.NEXT_PUBLIC_SITE_URL ?? 'https://rakibul-hashan.github.io').origin),
+  metadataBase: new URL(new URL(siteUrl).origin),
   title,
   description,
   openGraph: { title, description, type: 'website' },

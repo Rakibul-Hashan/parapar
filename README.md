@@ -156,7 +156,8 @@ android/build.sh                                         # both Android apps, on
 
 ## Website
 
-The download page is in `website/`, with its own README. `.github/workflows/website.yml` publishes it on GitHub Pages.
+The download page is in `website/`, with its own README. Vercel publishes it after every push
+to `main`, with the settings in `vercel.json`.
 
 ## Origin
 
