@@ -19,16 +19,25 @@ What changed in each version is under **What's new** in the app, and in `CHANGEL
 | Backspace | Return to this computer |
 | L | Pause or resume switching |
 
-## Known limits in 0.2
+## Devices on the network
 
-- Windows only.
+The Computers page lists everything on the same network. Only computers with Parapar open can connect.
+While that page is open, Parapar sends mDNS, NetBIOS and SSDP questions to the local network about every
+30 seconds. It opens no connections to the devices and sends nothing outside the network. Turn it off with
+**Find all devices**.
+
+## Known limits in 0.3
+
+- Macs, Linux computers and phones are listed but cannot connect.
+
+- Runs on Windows only.
 - Files are copied and pasted, not dragged from one PC to another. They travel when you copy, so large
   files need a moment before you can paste.
 - To control a program that runs as administrator, use **General > Restart as administrator** on that PC.
   The login screen, UAC prompts and Ctrl+Alt+Del cannot be controlled.
 - The pointer is positioned absolutely, so games that capture the mouse may not work on another PC.
 - The app is not code-signed, so Windows SmartScreen may warn the first time.
-- Tested between two Wine desktops, not yet on physical Windows PCs.
+- Tested between two Wine desktops and simulated network devices, not yet on physical PCs.
 
 ## Security
 
@@ -47,11 +56,12 @@ What changed in each version is under **What's new** in the app, and in `CHANGEL
 | `src/engine.rs` | Connections, shared layout and everything that runs in the background |
 | `src/net.rs` | Encrypted transport (`Noise_NNpsk0_25519_ChaChaPoly_BLAKE2s`) and discovery |
 | `src/pairing.rs` | PIN pairing |
+| `src/scan.rs` | Finding and naming other devices on the network |
 | `src/clipboard.rs` | Detecting, sending and receiving clipboard content |
 | `src/platform/` | Operating system interface, with the Windows implementation |
 | `src/ui/` | Window and notification icon |
 
-Port 47810 is used for TCP (all traffic) and UDP (discovery only).
+Port 47810 is used for TCP (all traffic) and UDP (finding other computers with Parapar).
 
 ## Build and test
 
@@ -65,4 +75,5 @@ cargo build --release --target x86_64-pc-windows-gnu     # on Linux, needs mingw
 
 Parapar is original code. ShareMouse was studied for its feature set only: no ShareMouse code,
 artwork or protocol is used here, and the two programs cannot talk to each other.
-The Inter font is included under the SIL Open Font License (`assets/Inter-LICENSE.txt`).
+The Urbanist font is included under the SIL Open Font License, and some Phosphor icons under the MIT
+license. Both texts are in `assets/fonts/`.

@@ -8,10 +8,11 @@ use crate::pairing::{self, printable, Introduction, Joined, Offer};
 use crate::platform::{InputEvent, Platform, PointerCommand};
 use crate::protocol::{Button, Key, Message, VERSION};
 use crate::router::{Action, Outcome, Router};
+use crate::scan::{self, DeviceKind, Found};
 use crate::settings::{random, GroupKey, Settings};
 use anyhow::{bail, ensure, Context, Result};
 use std::collections::{HashMap, HashSet};
-use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, SyncSender};
@@ -28,6 +29,11 @@ const NEARBY_TIMEOUT: Duration = Duration::from_secs(8);
 /// The computer with the lower id connects first. The other one tries as well
 /// after this delay, in case a firewall blocks the first direction.
 const SECOND_CHANCE: Duration = Duration::from_secs(5);
+/// How often to look for other devices while someone is looking at the list.
+const SCAN_INTERVAL: Duration = Duration::from_secs(30);
+const WATCH_TIMEOUT: Duration = Duration::from_secs(5);
+/// Phones and laptops on Wi-Fi miss a search now and then.
+const DEVICE_TIMEOUT: Duration = Duration::from_secs(100);
 const LINK_TAG: &[u8] = b"LINK";
 const PAIR_TAG: &[u8] = b"PAIR";
 /// Wrong PINs allowed before pairing requests are refused for a while.
@@ -62,6 +68,16 @@ struct State {
     pairing_blocked_until: Option<Instant>,
     network_error: Option<String>,
     notice: Option<(Instant, String)>,
+    scan: Scan,
+}
+
+#[derive(Default)]
+struct Scan {
+    /// When the list was last on the screen.
+    watched: Option<Instant>,
+    started: Option<Instant>,
+    running: bool,
+    found: HashMap<Ipv4Addr, (Found, Instant)>,
 }
 
 struct Link {
@@ -100,16 +116,41 @@ pub enum Pairing {
 pub struct Computer {
     pub placement: Placement,
     pub is_me: bool,
+    pub kind: DeviceKind,
     pub online: bool,
     pub controlled: bool,
     pub latency: Option<Duration>,
     pub address: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Device {
+    /// None if the device does not tell its name.
+    pub name: Option<String>,
+    pub kind: DeviceKind,
+    pub address: IpAddr,
+    pub status: DeviceStatus,
+}
+
+/// In the order in which they are listed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum DeviceStatus {
+    Connected,
+    /// Parapar is open there.
+    Ready(SocketAddr),
+    NeedsParapar,
+    /// A computer that there is no Parapar for yet.
+    Unsupported,
+    /// Not a computer, or not known to be one.
+    Other,
+}
+
 #[derive(Debug, Clone)]
 pub struct Snapshot {
     pub computers: Vec<Computer>,
-    pub nearby: Vec<(String, SocketAddr)>,
+    /// Everything found on the local network except this computer.
+    pub devices: Vec<Device>,
+    pub scanning: bool,
     pub addresses: Vec<String>,
     pub controlled_by: Option<String>,
     pub locked: bool,
@@ -117,6 +158,80 @@ pub struct Snapshot {
     pub pairing: Pairing,
     pub network_error: Option<String>,
     pub notice: Option<String>,
+}
+
+impl Scan {
+    fn merge(&mut self, found: Vec<Found>) {
+        let now = Instant::now();
+        for mut device in found {
+            if let Some((known, _)) = self.found.get(&device.address) {
+                // A reply can get lost; keep what is known already.
+                if device.name.is_none() {
+                    device.name.clone_from(&known.name);
+                }
+                if device.kind == DeviceKind::Other {
+                    device.kind = known.kind;
+                }
+            }
+            self.found.insert(device.address, (device, now));
+        }
+        self.found.retain(|_, (_, seen)| seen.elapsed() < DEVICE_TIMEOUT);
+    }
+}
+
+impl State {
+    /// The kind of a computer that runs Parapar.
+    fn kind_of(&self, id: NodeId) -> DeviceKind {
+        self.nearby.get(&id).map_or(DeviceKind::WindowsPc, |n| n.announcement.kind)
+    }
+
+    /// What Parapar computers say about themselves goes before search results.
+    fn devices(&self) -> Vec<Device> {
+        let linked = self.links.iter().filter_map(|(id, link)| {
+            let name = Some(self.router.layout.get(*id)?.name.clone());
+            let address = link.remote.ip();
+            Some(Device { name, kind: self.kind_of(*id), address, status: DeviceStatus::Connected })
+        });
+        let mut devices: Vec<Device> = linked.collect();
+        for (id, nearby) in &self.nearby {
+            // Members of the group connect by themselves.
+            if !self.links.contains_key(id) && !nearby.announcement.is_in_group(&self.settings.group_key) {
+                devices.push(Device {
+                    name: Some(nearby.announcement.name.clone()),
+                    kind: nearby.announcement.kind,
+                    address: nearby.address.ip(),
+                    status: DeviceStatus::Ready(nearby.address),
+                });
+            }
+        }
+        let known: HashSet<IpAddr> = devices
+            .iter()
+            .map(|device| device.address)
+            .chain(self.nearby.values().map(|nearby| nearby.address.ip()))
+            .collect();
+        for (found, _) in self.scan.found.values() {
+            let address = IpAddr::V4(found.address);
+            if !known.contains(&address) {
+                let status = DeviceStatus::without_parapar(found.kind);
+                devices.push(Device { name: found.name.clone(), kind: found.kind, address, status });
+            }
+        }
+        devices.sort_by(|a, b| {
+            let key = |d: &Device| (d.status, d.kind == DeviceKind::Other, d.name.is_none(), d.name.clone(), d.address);
+            key(a).cmp(&key(b))
+        });
+        devices
+    }
+}
+
+impl DeviceStatus {
+    fn without_parapar(kind: DeviceKind) -> Self {
+        match kind {
+            DeviceKind::WindowsPc | DeviceKind::WindowsLaptop => Self::NeedsParapar,
+            DeviceKind::MacBook | DeviceKind::Mac | DeviceKind::Linux => Self::Unsupported,
+            _ => Self::Other,
+        }
+    }
 }
 
 impl Engine {
@@ -157,6 +272,7 @@ impl Engine {
                 pairing_blocked_until: None,
                 network_error: None,
                 notice: None,
+                scan: Scan::default(),
             }),
             path,
             downloads,
@@ -258,6 +374,7 @@ impl Engine {
         let name = printable(edited.name.trim());
         let current = &mut state.settings;
         current.theme = edited.theme;
+        current.find_devices = edited.find_devices;
         current.switching = edited.switching.clone();
         current.control = edited.control.clone();
         current.exchange = edited.exchange.clone();
@@ -319,6 +436,7 @@ impl Engine {
                 Computer {
                     placement: placement.clone(),
                     is_me: placement.id == me,
+                    kind: if placement.id == me { self.platform.device_kind() } else { state.kind_of(placement.id) },
                     online: state.router.is_online(placement.id),
                     controlled: placement.id == active,
                     latency: link.and_then(|link| link.latency),
@@ -326,16 +444,10 @@ impl Engine {
                 }
             })
             .collect();
-        let mut nearby: Vec<_> = state
-            .nearby
-            .values()
-            .filter(|n| !n.announcement.is_in_group(&state.settings.group_key))
-            .map(|n| (n.announcement.name.clone(), n.address))
-            .collect();
-        nearby.sort();
         Snapshot {
             computers,
-            nearby,
+            devices: state.devices(),
+            scanning: state.scan.running,
             addresses: state.settings.addresses.clone(),
             controlled_by: state.controlled_by.map(name),
             locked: state.router.locked,
@@ -348,6 +460,17 @@ impl Engine {
                 .filter(|(at, _)| at.elapsed() < Duration::from_secs(8))
                 .map(|(_, text)| text.clone()),
         }
+    }
+
+    /// The user interface calls this while it shows the devices. They are only
+    /// searched for then, to leave the network alone the rest of the time.
+    pub fn watch_devices(&self) {
+        self.lock().scan.watched = Some(Instant::now());
+    }
+
+    /// Searches again without waiting for the next round.
+    pub fn search_again(&self) {
+        self.lock().scan.started = None;
     }
 
     pub fn set_locked(&self, locked: bool) {
@@ -443,18 +566,46 @@ impl Engine {
                 announced = Some(Instant::now());
                 let state = self.lock();
                 let s = &state.settings;
-                let announcement = Announcement::new(s.id, &s.name, s.port, &s.group_key);
+                let announcement = Announcement::new(s.id, &s.name, self.platform.device_kind(), s.port, &s.group_key);
                 drop(state);
                 if let Some(discovery) = discovery {
                     discovery.announce(&announcement);
                 }
                 self.connect_to_nearby();
             }
+            self.find_devices();
             if dialled.is_none_or(|at| at.elapsed() >= DIRECT_INTERVAL) {
                 dialled = Some(Instant::now());
                 self.connect_to_saved_addresses();
             }
         }
+    }
+
+    fn find_devices(self: &Arc<Self>) {
+        let mut state = self.lock();
+        let is_wanted = state.settings.find_devices;
+        let scan = &mut state.scan;
+        if !is_wanted {
+            scan.found.clear();
+        }
+        let is_watched = scan.watched.is_some_and(|at| at.elapsed() < WATCH_TIMEOUT);
+        let is_due = scan.started.is_none_or(|at| at.elapsed() >= SCAN_INTERVAL);
+        if !is_wanted || !is_watched || !is_due || scan.running {
+            return;
+        }
+        scan.started = Some(Instant::now());
+        scan.running = true;
+        drop(state);
+        (self.changed)();
+        let engine = self.clone();
+        std::thread::spawn(move || {
+            let found = scan::scan(&*engine.platform);
+            let mut state = engine.lock();
+            state.scan.running = false;
+            state.scan.merge(found);
+            drop(state);
+            (engine.changed)();
+        });
     }
 
     fn refresh_own_screen(&self) {

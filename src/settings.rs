@@ -63,6 +63,8 @@ pub struct Settings {
     /// Computers to connect to directly, for networks that block discovery.
     pub addresses: Vec<String>,
     pub theme: Theme,
+    /// Look for devices without Parapar on the local network as well.
+    pub find_devices: bool,
     pub switching: Switching,
     pub control: Control,
     pub exchange: Exchange,
@@ -106,6 +108,7 @@ impl Default for Settings {
             port: DEFAULT_PORT,
             addresses: Vec::new(),
             theme: Theme::System,
+            find_devices: true,
             switching: Switching::default(),
             control: Control::default(),
             exchange: Exchange::default(),

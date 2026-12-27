@@ -2,6 +2,31 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [SemVer](https://semver.org/).
 
+## [0.3.0] - 2026-12-27
+
+A new look, and a list of every device on your network.
+
+### Added
+
+- "On this network" on the Computers page lists every device found on the same network, with its name, type and IP address: Windows PCs and laptops, MacBooks and other Macs, Linux computers, phones, tablets, TVs, printers and the router.
+- The list shows which computers can connect now, and which need Parapar opened first.
+- "Find all devices" turns this on or off. It is on at first. It searches only while the Computers page is open, and there is a button to search again.
+- Handles between touching screens show where the pointer can cross.
+- A card on each settings page says in one sentence what the current settings do.
+
+### Changed
+
+- New light design: soft grey, translucent panels, grainy colour gradients, thin line drawings and rounded buttons. Dark mode has the same shapes.
+- Pages are at the top of the window. Pause and "What's new" are the round buttons on the right.
+- New icon and new lettering (Urbanist).
+- How sharing works has not changed. 0.2.0 and 0.3.0 can connect to each other.
+
+### Limits
+
+- Only computers with Parapar open can be controlled. Parapar runs on Windows only for now, so Macs, Linux computers and phones are listed but cannot connect.
+- A device that hides its name or type is listed as "Unknown device". Some networks, such as guest Wi-Fi, keep devices from seeing each other.
+- Tested between two simulated Windows desktops (Wine) with simulated network devices, not on physical PCs or a real home network.
+
 ## [0.2.0] - 2026-12-27
 
 A real Windows application replaces the console program.

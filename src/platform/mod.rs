@@ -2,6 +2,8 @@
 use crate::clipboard::Content;
 use crate::geometry::{Point, Screen};
 use crate::protocol::{Button, Key};
+use crate::scan::DeviceKind;
+use std::net::Ipv4Addr;
 
 #[cfg(windows)]
 pub mod windows;
@@ -40,4 +42,11 @@ pub trait Platform: Send + Sync {
     /// None if there is nothing to share, or its owner marked it as private.
     fn read_clipboard(&self) -> Option<Content>;
     fn write_clipboard(&self, content: &Content);
+
+    /// What kind of computer this is.
+    fn device_kind(&self) -> DeviceKind;
+    /// Devices on the local network that the system knows to exist.
+    fn neighbours(&self) -> Vec<Ipv4Addr>;
+    /// The router that leads to the internet.
+    fn gateway(&self) -> Option<Ipv4Addr>;
 }

@@ -1,20 +1,22 @@
 //! The application window. It shows engine snapshots and sends commands back.
 mod computers;
+mod devices;
 mod pairing;
 mod pages;
+mod shapes;
 mod theme;
 mod tray;
 mod widgets;
 
 use anyhow::{anyhow, Context as _, Result};
-use eframe::egui::{self, Align, Frame, Layout, Margin, Panel, RichText, Sense, Ui, Vec2, ViewportCommand};
+use eframe::egui::{self, vec2, Align, ColorImage, Frame, Layout, Margin, Rect, RichText, Sense, TextureHandle, TextureOptions, Ui, UiBuilder, ViewportCommand};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use parapar::engine::{Engine, Pairing, Snapshot};
 use parapar::platform::windows::{self as system, MainWindow, SingleInstance, WindowsPlatform};
 use parapar::settings::Settings;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock, Weak};
-use theme::Palette;
+use theme::{icon, Palette};
 
 const ICON: &[u8] = include_bytes!("../../assets/icon.png");
 
@@ -72,8 +74,8 @@ pub fn run() -> Result<()> {
     let native = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Parapar")
-            .with_inner_size([980.0, 660.0])
-            .with_min_inner_size([860.0, 580.0])
+            .with_inner_size([1080.0, 740.0])
+            .with_min_inner_size([940.0, 640.0])
             .with_icon(egui::IconData { rgba: icon.into_raw(), width, height }),
         centered: true,
         ..Default::default()
@@ -110,7 +112,7 @@ pub fn run() -> Result<()> {
                 }
             });
             tray::install(&engine, window)?;
-            Ok(Box::new(App::new(engine, window, options.hidden)))
+            Ok(Box::new(App::new(&creation.egui_ctx, engine, window, options.hidden)?))
         }),
     )
     .map_err(|error| anyhow!("{error}"))
@@ -139,19 +141,20 @@ enum Page {
 }
 
 impl Page {
-    const ALL: [(Page, &'static str); 6] = [
+    const TABS: [(Page, &'static str); 5] = [
         (Page::Computers, "Computers"),
         (Page::Switching, "Switching"),
         (Page::Clipboard, "Clipboard"),
         (Page::Control, "Mouse & display"),
         (Page::General, "General"),
-        (Page::News, "What's new"),
     ];
 }
 
 struct App {
     engine: Arc<Engine>,
     window: MainWindow,
+    logo: TextureHandle,
+    grain: TextureHandle,
     starts_hidden: bool,
     page: Page,
     /// Edited copy; sent to the engine whenever it differs from `applied`.
@@ -167,11 +170,15 @@ struct App {
 }
 
 impl App {
-    fn new(engine: Arc<Engine>, window: MainWindow, starts_hidden: bool) -> Self {
+    fn new(context: &egui::Context, engine: Arc<Engine>, window: MainWindow, starts_hidden: bool) -> Result<Self> {
         let settings = engine.settings();
-        Self {
+        let logo = image::load_from_memory(ICON)?.resize(96, 96, image::imageops::FilterType::Lanczos3).into_rgba8();
+        let logo = ColorImage::from_rgba_unmultiplied([96, 96], &logo);
+        Ok(Self {
             engine,
             window,
+            logo: context.load_texture("logo", logo, TextureOptions::LINEAR),
+            grain: shapes::load_grain(context),
             starts_hidden,
             page: Page::Computers,
             port_in_use: settings.port,
@@ -183,49 +190,52 @@ impl App {
             pin: String::new(),
             confirm_leave: false,
             error: None,
-        }
+        })
     }
 
-    fn sidebar(&mut self, ui: &mut Ui, snapshot: &Snapshot, palette: &Palette) {
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.add_space(10.0);
-            let (area, _) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::hover());
-            theme::paint_logo(ui, area, palette);
-            ui.label(theme::bold("Parapar", 18.0).color(palette.text));
+    fn top_bar(&mut self, ui: &mut Ui, snapshot: &Snapshot, palette: &Palette) {
+        let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::hover());
+        let part = |layout| UiBuilder::new().max_rect(bar).layout(layout);
+        ui.scope_builder(part(Layout::left_to_right(Align::Center)), |ui| {
+            ui.add(egui::Image::new(&self.logo).fit_to_exact_size(vec2(32.0, 32.0)));
+            ui.label(theme::bold("Parapar", 19.0));
         });
-        ui.add_space(22.0);
-        for (page, label) in Page::ALL {
-            if widgets::nav_item(ui, label, self.page == page, palette).clicked() {
-                self.page = page;
+        ui.scope_builder(part(Layout::right_to_left(Align::Center)), |ui| {
+            if widgets::round_button(ui, icon::SPARKLE, "What's new", self.page == Page::News, palette).clicked() {
+                self.page = Page::News;
             }
-        }
-        ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-            ui.add_space(2.0);
-            Frame::new().fill(palette.surface).corner_radius(10).inner_margin(Margin::symmetric(12, 10)).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.set_height(34.0);
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    let mut active = !snapshot.locked;
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 2.0;
-                        ui.label(theme::bold(if active { "Sharing on" } else { "Paused" }, 13.0));
-                        let detail = if active { "Pointer can cross" } else { "Pointer stays here" };
-                        ui.label(RichText::new(detail).size(11.5).color(palette.muted));
-                    });
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if widgets::toggle(ui, &mut active, palette).changed() {
-                            self.engine.set_locked(!active);
-                        }
-                    });
-                });
-            });
+            let (symbol, label) = if snapshot.locked {
+                (icon::PLAY, "Sharing is paused. Click to resume.")
+            } else {
+                (icon::PAUSE, "Pause sharing. The pointer stays on this screen.")
+            };
+            if widgets::round_button(ui, symbol, label, snapshot.locked, palette).clicked() {
+                self.engine.set_locked(!snapshot.locked);
+            }
+            if snapshot.locked {
+                ui.label(RichText::new("Paused").color(palette.muted));
+            }
         });
+        // Centred in the window; the width is known after the first frame.
+        let id = ui.scope_id().with("tabs");
+        let width: f32 = ui.data(|data| data.get_temp(id)).unwrap_or(570.0);
+        let tabs = Rect::from_center_size(bar.center(), vec2(width, bar.height()));
+        let builder = UiBuilder::new().max_rect(tabs).layout(Layout::left_to_right(Align::Center));
+        let shown = ui.scope_builder(builder, |ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            for (page, label) in Page::TABS {
+                if widgets::pill(ui, label, self.page == page, palette).clicked() {
+                    self.page = page;
+                }
+            }
+        });
+        ui.data_mut(|data| data.insert_temp(id, shown.response.rect.width()));
+        ui.add_space(18.0);
     }
 
     fn banners(&mut self, ui: &mut Ui, snapshot: &Snapshot, palette: &Palette) {
         if let Some(name) = &snapshot.controlled_by {
-            widgets::banner(ui, &format!("{name} is controlling this computer"), palette.pointer, palette);
+            widgets::banner(ui, &format!("{name} is controlling this computer"), palette.good, palette);
         }
         if let Some((sending, name, progress)) = &snapshot.transfer {
             widgets::transfer(ui, *sending, name, *progress, palette);
@@ -256,32 +266,20 @@ impl eframe::App for App {
             }
         }
         let snapshot = self.engine.snapshot();
-        let palette = Palette::current(ui);
-
-        Panel::left("navigation")
-            .resizable(false)
-            .exact_size(212.0)
-            .show_separator_line(false)
-            .frame(Frame::new().fill(palette.background).inner_margin(Margin { left: 14, right: 8, top: 18, bottom: 14 }))
-            .show(ui, |ui| self.sidebar(ui, &snapshot, &palette));
-
-        egui::CentralPanel::default()
-            .frame(Frame::new().fill(palette.background).inner_margin(Margin { left: 14, right: 22, top: 20, bottom: 18 }))
-            .show(ui, |ui| {
+        let palette = Palette::current(ui, self.grain.id());
+        shapes::background(ui.painter(), ui.max_rect(), &palette);
+        egui::CentralPanel::default().frame(Frame::new().inner_margin(Margin { left: 28, right: 28, top: 20, bottom: 0 })).show(
+            ui,
+            |ui| {
+                self.top_bar(ui, &snapshot, &palette);
                 self.banners(ui, &snapshot, &palette);
-                match self.page {
-                    Page::Computers => self.computers_page(ui, &snapshot, &palette),
-                    page => {
-                        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match page {
-                            Page::Switching => self.switching_page(ui, &palette),
-                            Page::Clipboard => self.clipboard_page(ui, &palette),
-                            Page::Control => self.control_page(ui, &palette),
-                            Page::News => self.news_page(ui, &palette),
-                            _ => self.general_page(ui, &snapshot, &palette),
-                        });
-                    }
+                if self.page == Page::Computers {
+                    self.computers_page(ui, &snapshot, &palette);
+                } else {
+                    self.settings_page(ui, &snapshot, &palette);
                 }
-            });
+            },
+        );
         self.pairing_dialog(&context, &snapshot, &palette);
 
         if self.settings != self.applied {

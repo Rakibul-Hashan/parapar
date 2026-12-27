@@ -5,6 +5,7 @@
 //! input, and each session has fresh keys (forward secrecy).
 use crate::layout::NodeId;
 use crate::protocol::Message;
+use crate::scan::DeviceKind;
 use crate::settings::GroupKey;
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -244,11 +245,14 @@ pub struct Announcement {
     pub name: String,
     pub port: u16,
     group: [u8; 8],
+    /// Follows the other fields, because 0.2 does not send it.
+    #[serde(skip)]
+    pub kind: DeviceKind,
 }
 
 impl Announcement {
-    pub fn new(id: NodeId, name: &str, port: u16, key: &GroupKey) -> Self {
-        Self { id, name: name.chars().take(60).collect(), port, group: group_tag(key, id) }
+    pub fn new(id: NodeId, name: &str, kind: DeviceKind, port: u16, key: &GroupKey) -> Self {
+        Self { id, name: name.chars().take(60).collect(), port, group: group_tag(key, id), kind }
     }
 
     /// Only a hint for the user interface; the handshake is what proves it.
@@ -258,12 +262,14 @@ impl Announcement {
 
     fn encode(&self) -> Vec<u8> {
         let mut packet = ANNOUNCE_PREFIX.to_vec();
-        packet.extend(postcard::to_stdvec(self).expect("announcements always serialise"));
+        packet.extend(postcard::to_stdvec(&(self, self.kind)).expect("announcements always serialise"));
         packet
     }
 
     fn decode(packet: &[u8]) -> Option<Self> {
-        postcard::from_bytes(packet.strip_prefix(ANNOUNCE_PREFIX)?).ok()
+        let (mut announcement, rest) = postcard::take_from_bytes::<Self>(packet.strip_prefix(ANNOUNCE_PREFIX)?).ok()?;
+        announcement.kind = postcard::from_bytes(rest).unwrap_or(DeviceKind::WindowsPc);
+        Some(announcement)
     }
 }
 
@@ -321,6 +327,36 @@ impl Discovery {
             }
         }
     }
+}
+
+/// A network that this computer is directly connected to.
+pub struct Network {
+    pub address: Ipv4Addr,
+    pub mask: Ipv4Addr,
+}
+
+impl Network {
+    pub fn contains(&self, address: Ipv4Addr) -> bool {
+        let part = |ip: Ipv4Addr| u32::from(ip) & u32::from(self.mask);
+        part(address) == part(self.address)
+    }
+}
+
+pub fn local_networks() -> Vec<Network> {
+    let networks: Vec<Network> = if_addrs::get_if_addrs()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|interface| match interface.addr {
+            if_addrs::IfAddr::V4(v4) if !v4.ip.is_loopback() => Some(Network { address: v4.ip, mask: v4.netmask }),
+            _ => None,
+        })
+        .collect();
+    if networks.is_empty() {
+        // Nearly every home and office network has this size.
+        let mask = Ipv4Addr::new(255, 255, 255, 0);
+        return outgoing_address().map(|address| Network { address, mask }).into_iter().collect();
+    }
+    networks
 }
 
 pub fn local_addresses() -> Vec<Ipv4Addr> {
@@ -401,11 +437,22 @@ mod tests {
     #[test]
     fn announcements_show_the_group_only_to_members() {
         let (ours, theirs) = (GroupKey([1; 32]), GroupKey([2; 32]));
-        let sent = Announcement::new(5, "desk", 47810, &ours);
+        let sent = Announcement::new(5, "desk", DeviceKind::WindowsLaptop, 47810, &ours);
         let received = Announcement::decode(&sent.encode()).unwrap();
         assert_eq!(received, sent);
         assert!(received.is_in_group(&ours) && !received.is_in_group(&theirs));
         assert_eq!(Announcement::decode(b"something else"), None);
+    }
+
+    #[test]
+    fn announcements_of_version_0_2_are_understood() {
+        let sent = Announcement::new(5, "desk", DeviceKind::WindowsLaptop, 47810, &GroupKey([1; 32]));
+        let packet = sent.encode();
+        let old = Announcement::decode(&packet[..packet.len() - 1]).unwrap();
+        assert_eq!((old.name.as_str(), old.kind), ("desk", DeviceKind::WindowsPc));
+        // 0.2 reads only the fields it knows.
+        let known: Announcement = postcard::from_bytes(&packet[ANNOUNCE_PREFIX.len()..]).unwrap();
+        assert_eq!((known.id, known.port), (5, 47810));
     }
 
     #[test]

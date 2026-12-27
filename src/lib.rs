@@ -9,4 +9,5 @@ pub mod pairing;
 pub mod platform;
 pub mod protocol;
 pub mod router;
+pub mod scan;
 pub mod settings;

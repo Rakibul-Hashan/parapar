@@ -5,8 +5,9 @@ use parapar::geometry::{Point, Rect, Screen};
 use parapar::layout::NodeId;
 use parapar::platform::{InputEvent, Platform, PointerCommand};
 use parapar::protocol::{Button, Key};
+use parapar::scan::DeviceKind;
 use parapar::settings::Settings;
-use std::net::{TcpListener, TcpStream};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -63,6 +64,15 @@ impl Platform for Desktop {
     fn write_clipboard(&self, content: &Content) {
         let mut clipboard = self.clipboard.lock().unwrap();
         *clipboard = (clipboard.0 + 1, Some(content.clone()));
+    }
+    fn device_kind(&self) -> DeviceKind {
+        DeviceKind::WindowsLaptop
+    }
+    fn neighbours(&self) -> Vec<Ipv4Addr> {
+        Vec::new()
+    }
+    fn gateway(&self) -> Option<Ipv4Addr> {
+        None
     }
 }
 

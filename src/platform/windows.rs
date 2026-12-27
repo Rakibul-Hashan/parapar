@@ -3,8 +3,10 @@ use super::{InputEvent, Platform, PointerCommand};
 use crate::clipboard::{Content, Format};
 use crate::geometry::{Point, Rect, Screen};
 use crate::protocol::{Button, Key};
+use crate::scan::DeviceKind;
 use anyhow::{bail, ensure, Result};
 use std::collections::VecDeque;
+use std::net::Ipv4Addr;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
@@ -15,9 +17,12 @@ use windows_sys::core::BOOL;
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Dwm::*;
 use windows_sys::Win32::Graphics::Gdi::*;
+use windows_sys::Win32::NetworkManagement::IpHelper::*;
+use windows_sys::Win32::Networking::WinSock::*;
 use windows_sys::Win32::System::DataExchange::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Memory::*;
+use windows_sys::Win32::System::Power::*;
 use windows_sys::Win32::System::Registry::*;
 use windows_sys::Win32::System::Threading::*;
 use windows_sys::Win32::UI::HiDpi::*;
@@ -382,6 +387,44 @@ impl Platform for WindowsPlatform {
                 }
             }
         }
+    }
+
+    fn device_kind(&self) -> DeviceKind {
+        let role = unsafe { PowerDeterminePlatformRoleEx(POWER_PLATFORM_ROLE_V2) };
+        if role == PlatformRoleMobile || role == PlatformRoleSlate {
+            DeviceKind::WindowsLaptop
+        } else {
+            DeviceKind::WindowsPc
+        }
+    }
+
+    fn neighbours(&self) -> Vec<Ipv4Addr> {
+        let mut table = null_mut();
+        if unsafe { GetIpNetTable2(AF_INET, &mut table) } != NO_ERROR {
+            return Vec::new();
+        }
+        let rows = unsafe { std::slice::from_raw_parts((*table).Table.as_ptr(), (*table).NumEntries as usize) };
+        let neighbours = rows
+            .iter()
+            .filter(|row| {
+                let hardware = &row.PhysicalAddress[..6];
+                // Group addresses have the lowest bit of the first byte set.
+                let is_device = row.PhysicalAddressLength == 6 && hardware != [0; 6] && hardware[0] & 1 == 0;
+                is_device && row.State != NlnsUnreachable && row.State != NlnsIncomplete
+            })
+            .map(|row| Ipv4Addr::from(unsafe { row.Address.Ipv4.sin_addr.S_un.S_addr }.to_ne_bytes()))
+            .collect();
+        unsafe { FreeMibTable(table.cast()) };
+        neighbours
+    }
+
+    fn gateway(&self) -> Option<Ipv4Addr> {
+        let mut route: MIB_IPFORWARDROW = unsafe { std::mem::zeroed() };
+        // Looking up the route to a public address sends nothing.
+        let target = u32::from_ne_bytes([8, 8, 8, 8]);
+        let result = unsafe { GetBestRoute(target, 0, &mut route) };
+        let gateway = Ipv4Addr::from(route.dwForwardNextHop.to_ne_bytes());
+        (result == NO_ERROR && !gateway.is_unspecified()).then_some(gateway)
     }
 }
 

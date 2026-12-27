@@ -1,13 +1,84 @@
 //! Settings pages.
+use super::shapes::{self, Art, Gradient};
 use super::theme::{self, Palette};
-use super::{system, widgets, App};
-use eframe::egui::{self, Margin, RichText, Slider, TextEdit, Ui};
+use super::{system, widgets, App, Page};
+use eframe::egui::{self, vec2, Margin, Rect, RichText, TextEdit, Ui, UiBuilder};
 use parapar::engine::Snapshot;
 use parapar::settings::{Modifier, Theme};
 
+const HERO_WIDTH: f32 = 292.0;
+const GAP: f32 = 16.0;
+
 impl App {
-    pub fn switching_page(&mut self, ui: &mut Ui, palette: &Palette) {
-        widgets::title(ui, "Switching", "How the pointer moves from one computer to another.", palette);
+    /// Settings on the left, and what they amount to on the right.
+    pub fn settings_page(&mut self, ui: &mut Ui, snapshot: &Snapshot, palette: &Palette) {
+        let page = self.page;
+        let (title, subtitle) = match page {
+            Page::Switching => ("Switching", "How the pointer moves from one computer to another."),
+            Page::Clipboard => ("Clipboard", "Copy on one computer, paste on another."),
+            Page::Control => ("Mouse & display", "While you control another computer from this one."),
+            Page::News => ("What's new", "Every change, newest version first."),
+            Page::General | Page::Computers => ("General", "This computer and its connections."),
+        };
+        widgets::title(ui, title, subtitle, palette);
+        let area = ui.available_rect_before_wrap();
+        let (left, right) = area.split_left_right_at_x(area.right() - HERO_WIDTH);
+        let hero = Rect::from_min_size(right.min, vec2(HERO_WIDTH, (area.height() - 24.0).min(400.0)));
+        let (label, text, colors, art) = self.summary();
+        widgets::hero(ui, hero, label, &text, colors, art, palette);
+        ui.scope_builder(UiBuilder::new().max_rect(left.with_max_x(left.right() - GAP)), |ui| {
+            widgets::scroll(ui, title, |ui| {
+                match page {
+                    Page::Switching => self.switching_page(ui, palette),
+                    Page::Clipboard => self.clipboard_page(ui, palette),
+                    Page::Control => self.control_page(ui, palette),
+                    Page::News => news_page(ui, palette),
+                    Page::General | Page::Computers => self.general_page(ui, snapshot, palette),
+                }
+                ui.add_space(18.0);
+            });
+        });
+    }
+
+    /// The current settings of a page in one sentence.
+    fn summary(&self) -> (&'static str, String, &'static Gradient, Art) {
+        let s = &self.settings;
+        match self.page {
+            Page::Switching => {
+                let key = match s.switching.modifier {
+                    Modifier::None => "",
+                    Modifier::Ctrl => " while you hold Ctrl",
+                    Modifier::Alt => " while you hold Alt",
+                    Modifier::Shift => " while you hold Shift",
+                };
+                let text = match (s.switching.at_edges, s.switching.edge_delay_ms) {
+                    (false, _) if s.switching.hotkeys => "The pointer crosses only with a keyboard shortcut".into(),
+                    (false, _) => "The pointer stays on this computer".into(),
+                    (true, 0) => format!("The pointer crosses at the edge{key}"),
+                    (true, delay) => format!("The pointer crosses after {delay} ms at the edge{key}"),
+                };
+                ("Now", text, &shapes::AMBER, Art::Rings)
+            }
+            Page::Clipboard => {
+                let text = match (s.exchange.clipboard, s.exchange.files) {
+                    (false, _) => "Nothing you copy leaves this computer".into(),
+                    (true, false) => "Text and pictures are shared, files are not".into(),
+                    (true, true) => format!("Text, pictures and files up to {} MB are shared", s.exchange.max_megabytes),
+                };
+                ("Now", text, &shapes::TEAL, Art::Sunrise)
+            }
+            Page::Control => {
+                let text = format!("The pointer moves at {:.2}× speed on other computers", s.control.pointer_speed);
+                ("Now", text, &shapes::PINK, Art::Fans)
+            }
+            Page::News => ("Installed", format!("Version {}", env!("CARGO_PKG_VERSION")), &shapes::CORAL, Art::Rings),
+            Page::General | Page::Computers => {
+                ("Seen by others as", s.name.clone(), &shapes::VIOLET, Art::Chain)
+            }
+        }
+    }
+
+    fn switching_page(&mut self, ui: &mut Ui, palette: &Palette) {
         let s = &mut self.settings.switching;
         widgets::card(ui, palette, |ui| {
             let detail = "Push the pointer past the side of a screen.";
@@ -16,7 +87,7 @@ impl App {
                 widgets::divider(ui, palette);
                 let detail = "Wait this long at the edge, to avoid switching by accident.";
                 widgets::row(ui, "Edge delay", detail, palette, |ui| {
-                    ui.add(Slider::new(&mut s.edge_delay_ms, 0..=1000).step_by(50.0).suffix(" ms"));
+                    widgets::slider(ui, &mut s.edge_delay_ms, 0..=1000, 50.0, " ms", palette);
                 });
                 widgets::divider(ui, palette);
                 widgets::row(ui, "Only while holding a key", "", palette, |ui| {
@@ -53,14 +124,13 @@ impl App {
             ] {
                 widgets::divider(ui, palette);
                 widgets::row(ui, action, "", palette, |ui| {
-                    ui.label(super::theme::bold(keys, 13.0).color(palette.muted));
+                    ui.label(theme::bold(keys, 14.0).color(palette.muted));
                 });
             }
         });
     }
 
-    pub fn clipboard_page(&mut self, ui: &mut Ui, palette: &Palette) {
-        widgets::title(ui, "Clipboard", "Copy on one computer, paste on another.", palette);
+    fn clipboard_page(&mut self, ui: &mut Ui, palette: &Palette) {
         let s = &mut self.settings.exchange;
         widgets::card(ui, palette, |ui| {
             let detail = "Text, formatted text and pictures. Passwords copied from a password manager stay here.";
@@ -72,22 +142,21 @@ impl App {
                 widgets::divider(ui, palette);
                 let detail = "Anything larger is not sent. This also limits what this computer accepts.";
                 widgets::row(ui, "Size limit", detail, palette, |ui| {
-                    ui.add(Slider::new(&mut s.max_megabytes, 10..=2000).logarithmic(true).suffix(" MB"));
+                    widgets::slider(ui, &mut s.max_megabytes, 10..=2000, 10.0, " MB", palette);
                 });
             });
         });
     }
 
-    pub fn control_page(&mut self, ui: &mut Ui, palette: &Palette) {
-        widgets::title(ui, "Mouse & display", "While you control another computer from this one.", palette);
+    fn control_page(&mut self, ui: &mut Ui, palette: &Palette) {
         let s = &mut self.settings.control;
         widgets::card(ui, palette, |ui| {
             widgets::row(ui, "Pointer speed", "", palette, |ui| {
-                ui.add(Slider::new(&mut s.pointer_speed, 0.25..=4.0).step_by(0.05).suffix("×"));
+                widgets::slider(ui, &mut s.pointer_speed, 0.25..=4.0, 0.05, "×", palette);
             });
             widgets::divider(ui, palette);
             widgets::row(ui, "Scroll speed", "", palette, |ui| {
-                ui.add(Slider::new(&mut s.scroll_speed, 0.25..=4.0).step_by(0.05).suffix("×"));
+                widgets::slider(ui, &mut s.scroll_speed, 0.25..=4.0, 0.05, "×", palette);
             });
             widgets::divider(ui, palette);
             widgets::toggle_row(ui, "Reverse scroll direction", "", &mut s.invert_scroll, palette);
@@ -98,11 +167,10 @@ impl App {
         });
     }
 
-    pub fn general_page(&mut self, ui: &mut Ui, snapshot: &Snapshot, palette: &Palette) {
-        widgets::title(ui, "General", "This computer and its connections.", palette);
+    fn general_page(&mut self, ui: &mut Ui, snapshot: &Snapshot, palette: &Palette) {
         widgets::card(ui, palette, |ui| {
             widgets::row(ui, "Name", "Shown on the other computers.", palette, |ui| {
-                ui.add(TextEdit::singleline(&mut self.settings.name).margin(Margin::symmetric(10, 7)).desired_width(190.0));
+                ui.add(TextEdit::singleline(&mut self.settings.name).margin(Margin::symmetric(14, 8)).desired_width(190.0));
             });
             widgets::divider(ui, palette);
             let addresses: Vec<String> = parapar::net::local_addresses().iter().map(ToString::to_string).collect();
@@ -110,6 +178,9 @@ impl App {
             widgets::row(ui, "IP address", "", palette, |ui| {
                 ui.label(RichText::new(addresses).color(palette.muted));
             });
+            widgets::divider(ui, palette);
+            let detail = "Lists phones, Macs, printers and PCs without Parapar as well.";
+            widgets::toggle_row(ui, "Find all devices on this network", detail, &mut self.settings.find_devices, palette);
             widgets::divider(ui, palette);
             widgets::row(ui, "Appearance", "", palette, |ui| {
                 let themes = [(Theme::System, "Same as Windows"), (Theme::Light, "Light"), (Theme::Dark, "Dark")];
@@ -170,35 +241,6 @@ impl App {
         });
     }
 
-    /// The change log that is also shipped as a file, newest version first.
-    pub fn news_page(&self, ui: &mut Ui, palette: &Palette) {
-        let version = format!("You are using version {}.", env!("CARGO_PKG_VERSION"));
-        widgets::title(ui, "What's new", &version, palette);
-        // The part before the first version only explains the file.
-        for release in include_str!("../../CHANGELOG.md").split("\n## ").skip(1) {
-            let mut lines = release.lines();
-            widgets::card(ui, palette, |ui| {
-                ui.add_space(6.0);
-                let version = lines.next().unwrap_or_default().replace(['[', ']'], "");
-                ui.label(theme::bold(&version, 16.0));
-                for line in lines.filter(|line| !line.trim().is_empty()) {
-                    if let Some(heading) = line.strip_prefix("### ") {
-                        ui.add_space(6.0);
-                        ui.label(theme::bold(heading, 13.5).color(palette.brand));
-                    } else if let Some(item) = line.strip_prefix("- ") {
-                        ui.horizontal_top(|ui| {
-                            ui.label(RichText::new("•").color(palette.muted));
-                            ui.add(egui::Label::new(item.replace('`', "")).wrap());
-                        });
-                    } else {
-                        ui.label(line);
-                    }
-                }
-                ui.add_space(6.0);
-            });
-        }
-    }
-
     fn replace(&mut self, as_administrator: bool) {
         self.engine.update_settings(&self.settings);
         self.engine.save_now();
@@ -206,6 +248,33 @@ impl App {
             Ok(()) => super::tray::quit(),
             Err(error) => self.error = Some(error.to_string()),
         }
+    }
+}
+
+/// The change log that is also shipped as a file, newest version first.
+fn news_page(ui: &mut Ui, palette: &Palette) {
+    // The part before the first version only explains the file.
+    for release in include_str!("../../CHANGELOG.md").split("\n## ").skip(1) {
+        let mut lines = release.lines();
+        widgets::card(ui, palette, |ui| {
+            ui.add_space(6.0);
+            let version = lines.next().unwrap_or_default().replace(['[', ']'], "");
+            ui.label(theme::bold(&version, 18.0));
+            for line in lines.filter(|line| !line.trim().is_empty()) {
+                if let Some(heading) = line.strip_prefix("### ") {
+                    ui.add_space(6.0);
+                    ui.label(theme::bold(heading, 14.0).color(palette.muted));
+                } else if let Some(item) = line.strip_prefix("- ") {
+                    ui.horizontal_top(|ui| {
+                        ui.label(RichText::new("•").color(palette.muted));
+                        ui.add(egui::Label::new(item.replace('`', "")).wrap());
+                    });
+                } else {
+                    ui.label(line);
+                }
+            }
+            ui.add_space(6.0);
+        });
     }
 }
 
