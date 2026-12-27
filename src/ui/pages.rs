@@ -16,6 +16,7 @@ impl App {
         let page = self.page;
         let (title, subtitle) = match page {
             Page::Extend => ("Extend", "Use the screen of another computer as a monitor of this one."),
+            Page::Phones => ("Phone", "Show an Android phone on this PC, or control this PC from the phone."),
             Page::Switching => ("Switching", "How the pointer moves from one computer to another."),
             Page::Clipboard => ("Clipboard", "Copy on one computer, paste on another."),
             Page::Control => ("Mouse & display", "While you control another computer from this one."),
@@ -32,6 +33,7 @@ impl App {
             widgets::scroll(ui, title, |ui| {
                 match page {
                     Page::Extend => self.extend_page(ui, snapshot, palette),
+                    Page::Phones => self.phones_page(ui, snapshot, palette),
                     Page::Switching => self.switching_page(ui, palette),
                     Page::Clipboard => self.clipboard_page(ui, palette),
                     Page::Control => self.control_page(ui, palette),
@@ -59,6 +61,15 @@ impl App {
                     _ => "This desktop continues on other computers",
                 };
                 ("Now", text.into(), &shapes::VIOLET, Art::Fans)
+            }
+            Page::Phones => {
+                let text = match (snapshot.phones.len(), s.accept_phones) {
+                    (0, false) => "Phones cannot connect to this PC",
+                    (0, true) => "No phone is connected",
+                    (1, _) => "One phone is connected",
+                    _ => "Several phones are connected",
+                };
+                ("Now", text.into(), &shapes::TEAL, Art::Chain)
             }
             Page::Switching => {
                 let key = match s.switching.modifier {

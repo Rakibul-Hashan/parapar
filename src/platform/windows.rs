@@ -1,8 +1,8 @@
 //! Windows input capture, injection and clipboard.
-use super::{Capture, ExtraMonitors, InputEvent, Platform, PointerCommand, Projection, Viewer};
+use super::{Capture, ExtraMonitors, InputEvent, Platform, PointerCommand, Projection, Viewer, WindowEvent};
 use crate::clipboard::{Content, Format};
 use crate::geometry::{Point, Rect, Screen};
-use crate::protocol::{Button, Key};
+use crate::protocol::{Button, Key, Message};
 use crate::scan::DeviceKind;
 use crate::stage::Stage;
 use anyhow::{bail, ensure, Context, Result};
@@ -33,6 +33,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 mod capture;
 pub mod monitor;
+mod phone;
 mod viewer;
 
 const CF_DIB: u32 = 8;
@@ -343,6 +344,22 @@ impl Platform for WindowsPlatform {
         });
     }
 
+    fn text(&self, text: &str) {
+        for character in text.chars() {
+            if character == '\n' {
+                let enter = Key { scan: 0x1C, extended: false, vk: VK_RETURN };
+                self.key(enter, true);
+                self.key(enter, false);
+                continue;
+            }
+            // Characters beyond the first 65536 take two events.
+            for &unit in character.encode_utf16(&mut [0; 2]).iter() {
+                send_unit(unit, 0);
+                send_unit(unit, KEYEVENTF_KEYUP);
+            }
+        }
+    }
+
     fn clipboard_version(&self) -> u32 {
         unsafe { GetClipboardSequenceNumber() }
     }
@@ -434,6 +451,15 @@ impl Platform for WindowsPlatform {
             Projection::Duplicate => (monitor::main_monitor().context("there is no main monitor")?, None),
         };
         Ok(Box::new(capture::ScreenCapture::new(name, extra)?))
+    }
+
+    fn open_phone_window(
+        &self,
+        stage: Arc<Mutex<Stage>>,
+        title: &str,
+        events: Box<dyn Fn(WindowEvent) + Send>,
+    ) -> Result<Box<dyn Viewer>> {
+        Ok(Box::new(phone::PhoneWindow::open(stage, title, events)?))
     }
 
     fn open_viewer(&self, stage: Arc<Mutex<Stage>>, closed: Box<dyn Fn() + Send>) -> Result<Box<dyn Viewer>> {
@@ -560,6 +586,11 @@ fn send_mouse(dx: i32, dy: i32, data: i32, flags: MOUSE_EVENT_FLAGS) {
 fn send(input: INPUT) {
     // Fails only when Windows blocks it, for example in front of an elevated window.
     unsafe { SendInput(1, &input, std::mem::size_of::<INPUT>() as i32) };
+}
+
+fn send_unit(unit: u16, flags: u32) {
+    let ki = KEYBDINPUT { wVk: 0, wScan: unit, dwFlags: KEYEVENTF_UNICODE | flags, time: 0, dwExtraInfo: 0 };
+    send(INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki } });
 }
 
 /// Password managers mark secrets with these formats; never share those.

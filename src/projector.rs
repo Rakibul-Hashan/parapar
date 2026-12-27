@@ -13,7 +13,7 @@ use crate::video::{is_valid_size, Encoder, Picture, Update};
 use anyhow::{bail, ensure, Result};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// Fits in one message, with room for what is around it.
@@ -26,31 +26,44 @@ const WAIT: Duration = Duration::from_millis(8);
 /// More than the largest picture needs in the best quality.
 const MAX_UPDATE: usize = 128 * 1024 * 1024;
 
-/// Sends until `stop` is set or the connection ends.
-pub fn send(capture: &mut dyn Capture, mut receiver: Receiver, outbox: &Outbox, stop: &AtomicBool) -> Result<()> {
-    let shown = Arc::new(AtomicU64::new(0));
-    let confirmations = shown.clone();
-    let closing = outbox.clone();
-    let reader = std::thread::spawn(move || -> Result<()> {
+/// Sends until `stop` is set or the connection ends. `input` gets the messages
+/// that are not about the picture, and returns false if they are not expected.
+pub fn send(
+    capture: &mut dyn Capture,
+    mut receiver: Receiver,
+    outbox: &Outbox,
+    stop: &AtomicBool,
+    mut input: impl FnMut(Message) -> bool + Send,
+) -> Result<()> {
+    let shown = AtomicU64::new(0);
+    let read = || -> Result<()> {
         let result = loop {
             match receiver.receive() {
                 Ok(Message::ScreenShown(number)) => {
-                    confirmations.fetch_max(number, Ordering::SeqCst);
+                    shown.fetch_max(number, Ordering::SeqCst);
                 }
                 Ok(Message::Pong(_)) => {}
+                Ok(Message::Ping(sent)) => outbox.send(Message::Pong(sent)),
                 Ok(Message::ScreenRefuse(reason)) => break Err(anyhow::anyhow!("{}", printable(&reason))),
-                Ok(_) => break Err(anyhow::anyhow!("unexpected message")),
+                Ok(message) => {
+                    if !input(message) {
+                        break Err(anyhow::anyhow!("unexpected message"));
+                    }
+                }
                 Err(error) => break Err(error),
             }
         };
-        closing.close();
+        outbox.close();
         result
-    });
-    let result = send_updates(capture, outbox, &shown, stop);
-    let was_stopped = stop.load(Ordering::SeqCst);
-    outbox.close();
-    let ended = reader.join().unwrap_or_else(|_| bail!("the connection failed"));
-    if was_stopped { Ok(()) } else { result.and(ended) }
+    };
+    std::thread::scope(|scope| {
+        let reader = scope.spawn(read);
+        let result = send_updates(capture, outbox, &shown, stop);
+        let was_stopped = stop.load(Ordering::SeqCst);
+        outbox.close();
+        let ended = reader.join().unwrap_or_else(|_| bail!("the connection failed"));
+        if was_stopped { Ok(()) } else { result.and(ended) }
+    })
 }
 
 fn send_updates(capture: &mut dyn Capture, outbox: &Outbox, shown: &AtomicU64, stop: &AtomicBool) -> Result<()> {

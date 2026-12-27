@@ -34,6 +34,14 @@ pub enum ClipKind {
     Files,
 }
 
+/// Buttons at the edge of an Android screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PhoneButton {
+    Back,
+    Home,
+    Recents,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Message {
     Hello { version: u16, id: NodeId, name: String, port: u16, screen: Screen, layout: Layout },
@@ -76,6 +84,16 @@ pub enum Message {
     ScreenPointer(Option<Point>),
     /// `data` is a `PointerShape`, compressed.
     ScreenPointerShape { width: u16, height: u16, data: Vec<u8> },
+
+    // Added in 0.5.0, for the Android app. A phone always opens the connection.
+    // Pictures use the messages above, in either direction.
+    /// First message: the phone sends its screen and wants to be controlled.
+    PhoneShows { version: u16, id: NodeId, name: String },
+    /// First message: the phone wants to see and control this computer.
+    PhoneControls { version: u16, id: NodeId, name: String },
+    /// Text as it was typed, whatever keyboard it came from.
+    Text(String),
+    PhoneButton(PhoneButton),
 }
 
 /// The picture of the pointer, as rows of blue, green, red, opacity. Colours

@@ -5,7 +5,7 @@ use crate::geometry::{Point, Screen};
 use crate::layout::{Layout, NodeId, Placement};
 use crate::net::{self, Announcement, Discovery, Handshake, Outbox, Receiver};
 use crate::pairing::{self, printable, Introduction, Joined, Offer};
-use crate::platform::{ExtraMonitors, InputEvent, Platform, PointerCommand, Projection};
+use crate::platform::{ExtraMonitors, InputEvent, Platform, PointerCommand, Projection, WindowEvent};
 use crate::projector;
 use crate::protocol::{Button, Key, Message, SCREEN_VERSION, VERSION};
 use crate::router::{Action, Outcome, Router};
@@ -40,6 +40,9 @@ const LINK_TAG: &[u8] = b"LINK";
 const PAIR_TAG: &[u8] = b"PAIR";
 const VK_ESCAPE: u16 = 0x1B;
 const SCREEN_TAG: &[u8] = b"SCREEN";
+const PHONE_TAG: &[u8] = b"PHONE";
+/// Phones that can be connected at the same time.
+const MAX_PHONES: usize = 4;
 /// Wrong PINs allowed before pairing requests are refused for a while.
 const PAIRING_FAILURES: u32 = 3;
 const PAIRING_COOLDOWN: Duration = Duration::from_secs(60);
@@ -77,6 +80,23 @@ struct State {
     projections: HashMap<NodeId, Running>,
     /// The computer whose picture is shown here.
     showing: Option<Showing>,
+    /// Connections from phones, by a number of their own.
+    phones: HashMap<u64, Phone>,
+}
+
+struct Phone {
+    name: String,
+    purpose: PhoneUse,
+    outbox: Outbox,
+}
+
+/// What a phone is connected for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PhoneUse {
+    /// Its screen is in a window here.
+    Shown,
+    /// It shows and controls this computer.
+    Controls,
 }
 
 struct Running {
@@ -93,6 +113,13 @@ struct Showing {
 impl Showing {
     fn end(&self) {
         self.outbox.send(Message::ScreenRefuse("it was closed there".into()));
+        self.outbox.close();
+    }
+}
+
+impl Phone {
+    fn end(&self) {
+        self.outbox.send(Message::ScreenRefuse("The computer ended the connection.".into()));
         self.outbox.close();
     }
 }
@@ -183,6 +210,8 @@ pub struct Snapshot {
     pub controlled_by: Option<String>,
     /// The computer that uses this one as a monitor.
     pub showing: Option<String>,
+    /// Number, name and use of every connected phone.
+    pub phones: Vec<(u64, String, PhoneUse)>,
     pub locked: bool,
     pub transfer: Option<(bool, String, Progress)>,
     pub pairing: Pairing,
@@ -305,6 +334,7 @@ impl Engine {
                 scan: Scan::default(),
                 projections: HashMap::new(),
                 showing: None,
+                phones: HashMap::new(),
             }),
             path,
             downloads,
@@ -416,6 +446,7 @@ impl Engine {
         current.theme = edited.theme;
         current.find_devices = edited.find_devices;
         current.accept_screens = edited.accept_screens;
+        current.accept_phones = edited.accept_phones;
         current.switching = edited.switching.clone();
         current.control = edited.control.clone();
         current.exchange = edited.exchange.clone();
@@ -486,8 +517,11 @@ impl Engine {
                 }
             })
             .collect();
+        let mut phones: Vec<_> = state.phones.iter().map(|(id, p)| (*id, p.name.clone(), p.purpose)).collect();
+        phones.sort_by(|a, b| (&a.1, a.0).cmp(&(&b.1, b.0)));
         Snapshot {
             computers,
+            phones,
             devices: state.devices(),
             scanning: state.scan.running,
             addresses: state.settings.addresses.clone(),
@@ -580,6 +614,9 @@ impl Engine {
         }
         if let Some(showing) = &state.showing {
             showing.outbox.close();
+        }
+        for phone in state.phones.values() {
+            phone.outbox.close();
         }
         state.settings.group_key = key;
         state.router.layout = layout;
@@ -782,6 +819,7 @@ impl Engine {
             LINK_TAG => self.link(stream, Handshake::Responder),
             PAIR_TAG => self.show_pin(stream),
             SCREEN_TAG => self.show_screen(stream),
+            PHONE_TAG => self.serve_phone(stream),
             _ => bail!("unknown connection type"),
         }
     }
@@ -1035,7 +1073,7 @@ impl Engine {
                 running.is_shown = true;
             }
             (self.changed)();
-            projector::send(&mut *capture, receiver, &outbox, stop)
+            projector::send(&mut *capture, receiver, &outbox, stop, |_| false)
         })();
         outbox.close();
         result
@@ -1080,6 +1118,94 @@ impl Engine {
         });
         self.lock().showing = None;
         (self.changed)();
+        result
+    }
+
+    // ----- Phones -----
+
+    /// Ends the connection with a phone.
+    pub fn disconnect_phone(&self, number: u64) {
+        if let Some(phone) = self.lock().phones.get(&number) {
+            phone.end();
+        }
+    }
+
+    fn serve_phone(self: &Arc<Self>, stream: TcpStream) -> Result<()> {
+        let key = self.lock().settings.group_key.clone();
+        let (mut receiver, outbox) = net::secure_screen(stream, &key.0, Handshake::Responder)?;
+        let (version, name, purpose) = match receiver.receive()? {
+            Message::PhoneShows { version, name, .. } => (version, name, PhoneUse::Shown),
+            Message::PhoneControls { version, name, .. } => (version, name, PhoneUse::Controls),
+            _ => bail!("unexpected first message"),
+        };
+        let mut state = self.lock();
+        let refusal = if version != SCREEN_VERSION {
+            Some("The phone and this computer need the same version of Parapar.")
+        } else if !state.settings.accept_phones {
+            Some("Phones are switched off in the settings of this computer.")
+        } else if state.phones.len() >= MAX_PHONES {
+            Some("Too many phones are connected to this computer.")
+        } else {
+            None
+        };
+        if let Some(reason) = refusal {
+            outbox.send(Message::ScreenRefuse(reason.into()));
+            outbox.close();
+            return Ok(());
+        }
+        let number = u64::from_le_bytes(random());
+        let name = printable(&name);
+        state.phones.insert(number, Phone { name: name.clone(), purpose, outbox: outbox.clone() });
+        drop(state);
+        (self.changed)();
+        let result = match purpose {
+            PhoneUse::Shown => self.show_phone(number, &name, &mut receiver, &outbox),
+            PhoneUse::Controls => self.obey_phone(receiver, &outbox),
+        };
+        outbox.close();
+        self.lock().phones.remove(&number);
+        (self.changed)();
+        result
+    }
+
+    fn show_phone(
+        self: &Arc<Self>,
+        number: u64,
+        name: &str,
+        receiver: &mut Receiver,
+        outbox: &Outbox,
+    ) -> Result<()> {
+        let stage = Arc::new(Mutex::new(Stage::default()));
+        let engine = self.clone();
+        let input = outbox.clone();
+        let events = Box::new(move |event| match event {
+            WindowEvent::Closed => engine.disconnect_phone(number),
+            WindowEvent::Input(message) => input.send(message),
+        });
+        let window = self.platform.open_phone_window(stage.clone(), name, events)?;
+        outbox.send(Message::ScreenAccept);
+        projector::show(receiver, outbox, &stage, &*window)
+    }
+
+    fn obey_phone(&self, receiver: Receiver, outbox: &Outbox) -> Result<()> {
+        outbox.send(Message::ScreenAccept);
+        outbox.keep_alive();
+        let origin = Point { x: 0, y: 0 };
+        let mut capture = self.platform.open_capture(Projection::Duplicate, (0, 0), origin)?;
+        let mut held = Held::new(&*self.platform);
+        let result = projector::send(&mut *capture, receiver, outbox, &AtomicBool::new(false), |message| {
+            match message {
+                // The main monitor starts at the origin, like its picture.
+                Message::Move(point) => self.platform.move_to(point),
+                Message::Button { button, down } => held.button(button, down),
+                Message::Wheel { dx, dy } => self.platform.wheel(dx, dy),
+                Message::Key { key, down } => held.key(key, down),
+                Message::Text(text) => self.platform.text(&text),
+                _ => return false,
+            }
+            true
+        });
+        held.release_all();
         result
     }
 

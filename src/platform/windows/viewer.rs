@@ -142,7 +142,7 @@ impl Drop for ScreenViewer {
     }
 }
 
-fn to_rect(area: Rect) -> RECT {
+pub fn to_rect(area: Rect) -> RECT {
     RECT { left: area.left, top: area.top, right: area.right, bottom: area.bottom }
 }
 

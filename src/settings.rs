@@ -67,6 +67,8 @@ pub struct Settings {
     pub find_devices: bool,
     /// Other computers of the group may use this one as a monitor.
     pub accept_screens: bool,
+    /// Phones of the group may see and control this computer.
+    pub accept_phones: bool,
     pub switching: Switching,
     pub control: Control,
     pub exchange: Exchange,
@@ -112,6 +114,7 @@ impl Default for Settings {
             theme: Theme::System,
             find_devices: true,
             accept_screens: true,
+            accept_phones: true,
             switching: Switching::default(),
             control: Control::default(),
             exchange: Exchange::default(),

@@ -155,6 +155,12 @@ impl Placement {
         (i64::from(y - self.area.top) * self.source.1).div_euclid(i64::from(self.area.height())) as i32
     }
 
+    /// The point of the picture that is shown at this point of the window. It
+    /// can be outside of the picture.
+    pub fn in_picture(&self, point: Point) -> Point {
+        Point { x: self.source_x(point.x), y: self.source_y(point.y) }
+    }
+
     /// The part of the window that shows this part of the picture. A changed
     /// pixel also affects its neighbours when the picture is scaled.
     pub fn in_window(&self, part: Rect) -> Rect {

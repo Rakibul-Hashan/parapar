@@ -1,7 +1,7 @@
 //! What the core needs from an operating system.
 use crate::clipboard::Content;
 use crate::geometry::{Point, Rect, Screen};
-use crate::protocol::{Button, Key, PointerShape};
+use crate::protocol::{Button, Key, Message, PointerShape};
 use crate::scan::DeviceKind;
 use crate::stage::Stage;
 use anyhow::Result;
@@ -63,7 +63,15 @@ pub trait Capture {
     fn pointer_shape(&mut self) -> Option<PointerShape>;
 }
 
-/// A window that covers a whole monitor. It closes on drop.
+/// What happens in the window that shows a phone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WindowEvent {
+    Closed,
+    /// Input for the phone, in the pixels of its picture.
+    Input(Message),
+}
+
+/// A window with a picture. It closes on drop.
 pub trait Viewer {
     /// Draws these parts of the picture again, or all of it if empty.
     fn refresh(&self, areas: &[Rect]);
@@ -82,6 +90,8 @@ pub trait Platform: Send + Sync {
     fn button(&self, button: Button, down: bool);
     fn wheel(&self, dx: i16, dy: i16);
     fn key(&self, key: Key, down: bool);
+    /// Types text that may not be on the keyboard of this computer.
+    fn text(&self, text: &str);
 
     /// Changes whenever the clipboard content does.
     fn clipboard_version(&self) -> u32;
@@ -100,6 +110,13 @@ pub trait Platform: Send + Sync {
     /// Starts to capture. An additional monitor gets a size close to `size`
     /// and is put at `position` next to the existing ones.
     fn open_capture(&self, projection: Projection, size: (u32, u32), position: Point) -> Result<Box<dyn Capture>>;
+    /// Opens a normal window for the screen of a phone.
+    fn open_phone_window(
+        &self,
+        stage: Arc<Mutex<Stage>>,
+        title: &str,
+        events: Box<dyn Fn(WindowEvent) + Send>,
+    ) -> Result<Box<dyn Viewer>>;
     /// Covers the main monitor. `closed` is called if the user closes it.
     fn open_viewer(&self, stage: Arc<Mutex<Stage>>, closed: Box<dyn Fn() + Send>) -> Result<Box<dyn Viewer>>;
 }

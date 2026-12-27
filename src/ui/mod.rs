@@ -3,6 +3,7 @@ mod computers;
 mod devices;
 mod extend;
 mod pairing;
+mod phones;
 mod pages;
 mod shapes;
 mod theme;
@@ -12,7 +13,7 @@ mod widgets;
 use anyhow::{anyhow, Context as _, Result};
 use eframe::egui::{self, vec2, Align, ColorImage, Frame, Layout, Margin, Rect, RichText, Sense, TextureHandle, TextureOptions, Ui, UiBuilder, ViewportCommand};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use parapar::engine::{Engine, Pairing, Snapshot};
+use parapar::engine::{Engine, Pairing, PhoneUse, Snapshot};
 use parapar::platform::windows::{self as system, MainWindow, SingleInstance, WindowsPlatform};
 use parapar::settings::Settings;
 use std::path::PathBuf;
@@ -136,6 +137,7 @@ impl Shell {
 enum Page {
     Computers,
     Extend,
+    Phones,
     Switching,
     Clipboard,
     Control,
@@ -144,9 +146,10 @@ enum Page {
 }
 
 impl Page {
-    const TABS: [(Page, &'static str); 6] = [
+    const TABS: [(Page, &'static str); 7] = [
         (Page::Computers, "Computers"),
         (Page::Extend, "Extend"),
+        (Page::Phones, "Phone"),
         (Page::Switching, "Switching"),
         (Page::Clipboard, "Clipboard"),
         (Page::Control, "Mouse & display"),
@@ -246,6 +249,9 @@ impl App {
         }
         if let Some(name) = &snapshot.showing {
             widgets::banner(ui, &format!("{name} is using this screen as a monitor"), palette.good, palette);
+        }
+        for (_, name, _) in snapshot.phones.iter().filter(|(.., purpose)| *purpose == PhoneUse::Controls) {
+            widgets::banner(ui, &format!("{name} is controlling this computer"), palette.good, palette);
         }
         if let Some((sending, name, progress)) = &snapshot.transfer {
             widgets::transfer(ui, *sending, name, *progress, palette);

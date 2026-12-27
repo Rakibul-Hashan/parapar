@@ -1,0 +1,71 @@
+//! Phones that show their screen here, or control this computer.
+use super::shapes;
+use super::theme::{bold, icon, icon_font, Palette};
+use super::{widgets, App};
+use eframe::egui::{self, vec2, Align2, Color32, RichText, Sense, Ui};
+use parapar::engine::{PhoneUse, Snapshot};
+
+const STEPS: [(&str, &str); 4] = [
+    ("1.  Install the app on the phone", "Copy parapar.apk to an Android phone (version 10 or newer) and open it there."),
+    ("2.  Use the same Wi-Fi", "The app lists every PC on the network that has Parapar open."),
+    ("3.  Tap this PC and type the PIN", "The PIN appears here. This is needed only once."),
+    ("4.  Choose what to do", "“Show phone on PC” opens a window here. “Control PC” shows this desktop on the phone."),
+];
+
+impl App {
+    pub fn phones_page(&mut self, ui: &mut Ui, snapshot: &Snapshot, palette: &Palette) {
+        if !snapshot.phones.is_empty() {
+            widgets::card(ui, palette, |ui| {
+                for (index, (number, name, purpose)) in snapshot.phones.iter().enumerate() {
+                    if index > 0 {
+                        widgets::divider(ui, palette);
+                    }
+                    self.phone_row(ui, *number, name, *purpose, palette);
+                }
+            });
+        }
+        widgets::card(ui, palette, |ui| {
+            for (index, (label, detail)) in STEPS.iter().enumerate() {
+                if index > 0 {
+                    widgets::divider(ui, palette);
+                }
+                widgets::row(ui, label, detail, palette, |_| ());
+            }
+        });
+        widgets::card(ui, palette, |ui| {
+            let detail = "Phones that joined with the PIN can show their screen here and control this PC.";
+            widgets::toggle_row(ui, "Let phones connect", detail, &mut self.settings.accept_phones, palette);
+            widgets::divider(ui, palette);
+            let detail = "Click is a tap, and the wheel scrolls. The right button is Back, the middle one is Home. \
+                          Type on the keyboard, and paste with Ctrl+V.";
+            widgets::row(ui, "In the window of a phone", detail, palette, |_| ());
+        });
+    }
+
+    fn phone_row(&self, ui: &mut Ui, number: u64, name: &str, purpose: PhoneUse, palette: &Palette) {
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            let (tile, _) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::hover());
+            shapes::gradient(ui.painter(), tile, 12.0, &shapes::TEAL, palette);
+            ui.painter().text(tile.center(), Align2::CENTER_CENTER, icon::PHONE, icon_font(23.0), Color32::WHITE);
+            ui.add_space(6.0);
+            ui.vertical(|ui| {
+                ui.set_width((ui.available_width() - 130.0).max(140.0));
+                ui.spacing_mut().item_spacing.y = 1.0;
+                ui.add_space(2.0);
+                ui.add(egui::Label::new(bold(name, 16.0)).truncate());
+                let detail = match purpose {
+                    PhoneUse::Shown => "Its screen is in a window here",
+                    PhoneUse::Controls => "Shows and controls this computer",
+                };
+                ui.label(RichText::new(detail).size(13.5).color(palette.muted));
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.add(widgets::primary("Stop", palette)).clicked() {
+                    self.engine.disconnect_phone(number);
+                }
+            });
+        });
+        ui.add_space(8.0);
+    }
+}

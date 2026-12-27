@@ -1,18 +1,20 @@
 //! Whole engines talking over real encrypted sockets, with fake desktops.
 use anyhow::Result;
 use parapar::clipboard::{Content, Format};
-use parapar::engine::{Engine, Pairing};
+use parapar::engine::{Engine, Pairing, PhoneUse};
 use parapar::geometry::{Point, Rect, Screen};
 use parapar::layout::NodeId;
 use parapar::platform::{
-    Capture, ExtraMonitors, InputEvent, Platform, PointerCommand, Projection, Viewer,
+    Capture, ExtraMonitors, InputEvent, Platform, PointerCommand, Projection, Viewer, WindowEvent,
 };
-use parapar::protocol::{Button, Key, PointerShape};
+use parapar::protocol::{Button, Key, Message, PhoneButton, PointerShape};
 use parapar::scan::DeviceKind;
 use parapar::settings::Settings;
 use parapar::stage::Stage;
+use std::io::{BufRead, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::PathBuf;
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -22,10 +24,12 @@ enum Seen {
     Move(Point),
     Button(Button, bool),
     Key(u16, bool),
+    Text(String),
 }
 
 /// What an open viewer shows, and what its user calls by closing it.
 type OpenViewer = (Arc<Mutex<Stage>>, Box<dyn Fn() + Send>);
+type PhoneWindow = (Arc<Mutex<Stage>>, Box<dyn Fn(WindowEvent) + Send>);
 
 struct Desktop {
     size: (i32, i32),
@@ -33,6 +37,7 @@ struct Desktop {
     clipboard: Mutex<(u32, Option<Content>)>,
     capture_position: Mutex<Option<Point>>,
     viewer: Mutex<Option<OpenViewer>>,
+    phone: Mutex<Option<PhoneWindow>>,
 }
 
 impl Desktop {
@@ -64,6 +69,18 @@ impl Platform for Desktop {
     fn key(&self, key: Key, down: bool) {
         self.record(Seen::Key(key.scan, down));
     }
+    fn text(&self, text: &str) {
+        self.record(Seen::Text(text.into()));
+    }
+    fn open_phone_window(
+        &self,
+        stage: Arc<Mutex<Stage>>,
+        _: &str,
+        events: Box<dyn Fn(WindowEvent) + Send>,
+    ) -> Result<Box<dyn Viewer>> {
+        *self.phone.lock().unwrap() = Some((stage, events));
+        Ok(Box::new(Window))
+    }
     fn clipboard_version(&self) -> u32 {
         self.clipboard.lock().unwrap().0
     }
@@ -86,7 +103,11 @@ impl Platform for Desktop {
     fn extra_monitors(&self) -> ExtraMonitors {
         ExtraMonitors::Available(1)
     }
-    fn open_capture(&self, _: Projection, size: (u32, u32), position: Point) -> Result<Box<dyn Capture>> {
+    fn open_capture(&self, projection: Projection, size: (u32, u32), position: Point) -> Result<Box<dyn Capture>> {
+        let size = match projection {
+            Projection::Extend => size,
+            Projection::Duplicate => (self.size.0 as u32, self.size.1 as u32),
+        };
         *self.capture_position.lock().unwrap() = Some(position);
         Ok(Box::new(Stripes { size, step: 0 }))
     }
@@ -156,6 +177,7 @@ impl Pc {
             clipboard: Mutex::new((0, None)),
             capture_position: Mutex::default(),
             viewer: Mutex::default(),
+            phone: Mutex::default(),
         });
         let engine = Engine::new(path, folder.join("received"), desktop.clone(), Box::new(|| ()));
         engine.start();
@@ -383,4 +405,112 @@ fn another_computer_becomes_a_monitor_until_either_side_ends_it() {
     eventually("the refusal", || projection(&desk).is_none());
     assert!(desk.engine.snapshot().notice.unwrap().contains("switched off"));
     assert!(desk.push((600, 100), (639, 100)), "the pointer can cross again");
+}
+
+/// The Java code of the Android app, playing a phone.
+struct Phone {
+    process: std::process::Child,
+    lines: std::io::Lines<std::io::BufReader<std::process::ChildStdout>>,
+}
+
+impl Phone {
+    fn start(port: &str) -> Phone {
+        let classes = std::env::var("PARAPAR_CLASSES").expect("android/check.sh sets the class path");
+        let mut process = Command::new("java")
+            .args(["-cp", &classes, "app.parapar.link.Check", port])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let lines = std::io::BufReader::new(process.stdout.take().unwrap()).lines();
+        Phone { process, lines }
+    }
+
+    fn tell(&mut self, command: &str) {
+        writeln!(self.process.stdin.as_ref().unwrap(), "{command}").unwrap();
+    }
+
+    fn expect(&mut self, line: &str) {
+        let said = self.lines.next().expect("the phone stopped").unwrap();
+        println!("phone: {said}");
+        assert_eq!(said, line);
+    }
+
+    /// Asks for a PIN and enters it after `change`.
+    fn pair(&mut self, pc: &Pc, change: impl Fn(String) -> String) {
+        self.tell("pair");
+        self.expect("name desk");
+        eventually("PIN", || matches!(pc.engine.snapshot().pairing, Pairing::ShowPin { .. }));
+        let Pairing::ShowPin { pin, .. } = pc.engine.snapshot().pairing else { panic!("no PIN shown") };
+        self.tell(&format!("pin {}", change(pin)));
+    }
+}
+
+impl Drop for Phone {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
+}
+
+#[test]
+#[ignore = "needs Java; run android/check.sh"]
+fn the_android_code_works_with_this_engine() {
+    let desk = Pc::start("desk", (640, 400));
+    let mut phone = Phone::start(desk.address.rsplit(':').next().unwrap());
+    let phones = || desk.engine.snapshot().phones;
+    phone.pair(&desk, |pin| if pin == "000000" { "000001".into() } else { "000000".into() });
+    phone.expect("refused");
+    phone.pair(&desk, |pin| pin);
+    phone.expect("paired");
+
+    phone.tell("show");
+    let corner = |last: bool| {
+        let window = desk.desktop.phone.lock().unwrap();
+        let picture = &window.as_ref()?.0.lock().unwrap().picture;
+        let start = if last { picture.pixels.len().checked_sub(4)? } else { 0 };
+        picture.pixels.get(start..start + 3).map(|p| (p[0] > 240, p[1] < 15, p[2] > 240))
+    };
+    eventually("the phone's screen", || {
+        corner(false) == Some((false, true, true)) && corner(true) == Some((true, true, false))
+    });
+    assert!(matches!(&phones()[..], [(_, name, PhoneUse::Shown)] if name == "Pixel"));
+    let act = |event| desk.desktop.phone.lock().unwrap().as_ref().unwrap().1(event);
+    act(WindowEvent::Input(Message::Move(Point { x: -5, y: 300 })));
+    phone.expect("input 5 -5 300 false null");
+    act(WindowEvent::Input(Message::Wheel { dx: 0, dy: -120 }));
+    phone.expect("input 7 0 -120 false null");
+    act(WindowEvent::Input(Message::Text("héé".into())));
+    phone.expect("input 25 0 0 false héé");
+    act(WindowEvent::Input(Message::Key { key: KEY, down: true }));
+    phone.expect("input 8 65 0 true null");
+    act(WindowEvent::Input(Message::PhoneButton(PhoneButton::Recents)));
+    phone.expect("input 26 2 0 false null");
+    // Longer than the time after which a silent connection is given up.
+    std::thread::sleep(Duration::from_secs(6));
+    assert_eq!(phones().len(), 1);
+    act(WindowEvent::Closed);
+    phone.expect("ended The computer ended the connection.");
+    eventually("the end", || phones().is_empty());
+
+    phone.tell("control");
+    phone.expect("pointer 2x1 9090909");
+    phone.expect("picture 640x400");
+    phone.tell("input");
+    eventually("input from the phone", || {
+        let desktop = &desk.desktop;
+        desktop.has(Seen::Move(Point { x: 12, y: 34 }))
+            && desktop.has(Seen::Button(Button::Left, true))
+            && desktop.has(Seen::Text("বাংলা ok".into()))
+            && desktop.has(Seen::Key(30, true))
+    });
+    phone.tell("stop");
+    phone.expect("ended without a reason");
+    eventually("release of what was held", || {
+        desk.desktop.has(Seen::Button(Button::Left, false)) && desk.desktop.has(Seen::Key(30, false))
+    });
+
+    desk.engine.update_settings(&Settings { accept_phones: false, ..desk.engine.settings() });
+    phone.tell("control");
+    phone.expect("ended Phones are switched off in the settings of this computer.");
 }
