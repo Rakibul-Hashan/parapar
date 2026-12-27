@@ -58,6 +58,8 @@ pub struct Router {
     /// Keeps the pointer on the screen it is on.
     pub locked: bool,
     online: HashSet<NodeId>,
+    /// These show a picture from here, so the pointer cannot go to them.
+    monitors: HashSet<NodeId>,
     remote: Option<Remote>,
     last_local: Point,
     pushing: Option<(Side, Instant)>,
@@ -77,6 +79,7 @@ impl Router {
             control,
             locked: false,
             online: HashSet::new(),
+            monitors: HashSet::new(),
             remote: None,
             last_local: Point { x: 0, y: 0 },
             pushing: None,
@@ -102,6 +105,20 @@ impl Router {
         }
         self.online.remove(&id);
         if self.controlling() == Some(id) { self.go_home() } else { Vec::new() }
+    }
+
+    /// Marks a computer as in use as a monitor of this one.
+    pub fn set_monitor(&mut self, id: NodeId, is_monitor: bool) -> Vec<Action> {
+        if !is_monitor {
+            self.monitors.remove(&id);
+            return Vec::new();
+        }
+        self.monitors.insert(id);
+        if self.controlling() == Some(id) { self.go_home() } else { Vec::new() }
+    }
+
+    fn is_reachable(&self, id: NodeId) -> bool {
+        self.is_online(id) && !self.monitors.contains(&id)
     }
 
     /// Call after `layout` changed: the pointer may now be off every screen.
@@ -135,7 +152,11 @@ impl Router {
         if self.switching.skip_corners && self.screen(from)?.near_corner(at, CORNER_MARGIN) {
             return None;
         }
-        self.layout.cross(from, side, at, self.switching.wrap_around, |id| self.is_online(id))
+        // An additional monitor is beyond this edge, not the end of the desk.
+        if self.layout.cross(from, side, at, false, |id| self.is_online(id)).is_some_and(|(id, _)| !self.is_reachable(id)) {
+            return None;
+        }
+        self.layout.cross(from, side, at, self.switching.wrap_around, |id| self.is_reachable(id))
     }
 
     /// True once the pointer has pushed against `side` for long enough.
@@ -301,7 +322,7 @@ impl Router {
         self.layout
             .computers
             .iter()
-            .filter(|c| c.id != from && self.is_online(c.id))
+            .filter(|c| c.id != from && self.is_reachable(c.id))
             .filter_map(|c| {
                 let center = c.bounds().center();
                 let (x, y) = (i64::from(center.x - origin.x), i64::from(center.y - origin.y));
@@ -318,7 +339,7 @@ impl Router {
             return self.go_home();
         }
         match self.screen(id) {
-            Some(screen) if self.is_online(id) => {
+            Some(screen) if self.is_reachable(id) => {
                 let position = screen.monitors[0].center();
                 self.enter(id, position)
             }
@@ -411,6 +432,18 @@ mod tests {
         let outcome = remote(&mut router, -5000);
         assert_eq!(outcome.actions, vec![Action::Send(2, Message::Leave), Action::Unpark(p(1917, 540))]);
         assert!(!local(&mut router, 1917, 540).swallow, "must not bounce back");
+    }
+
+    #[test]
+    fn a_computer_in_use_as_a_monitor_is_not_entered() {
+        let mut router = router();
+        router.switching.wrap_around = true;
+        router.switch_to(2);
+        assert!(matches!(router.set_monitor(2, true).last(), Some(Action::Unpark(_))));
+        assert!(!local(&mut router, 1919, 540).swallow, "the pointer goes to the additional monitor");
+        assert!(router.switch_to(2).is_empty());
+        router.set_monitor(2, false);
+        assert!(local(&mut router, 1919, 540).swallow);
     }
 
     #[test]

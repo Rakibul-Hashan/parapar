@@ -5,16 +5,18 @@ use crate::geometry::{Point, Screen};
 use crate::layout::{Layout, NodeId, Placement};
 use crate::net::{self, Announcement, Discovery, Handshake, Outbox, Receiver};
 use crate::pairing::{self, printable, Introduction, Joined, Offer};
-use crate::platform::{InputEvent, Platform, PointerCommand};
-use crate::protocol::{Button, Key, Message, VERSION};
+use crate::platform::{ExtraMonitors, InputEvent, Platform, PointerCommand, Projection};
+use crate::projector;
+use crate::protocol::{Button, Key, Message, SCREEN_VERSION, VERSION};
 use crate::router::{Action, Outcome, Router};
 use crate::scan::{self, DeviceKind, Found};
 use crate::settings::{random, GroupKey, Settings};
+use crate::stage::Stage;
 use anyhow::{bail, ensure, Context, Result};
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -36,6 +38,8 @@ const WATCH_TIMEOUT: Duration = Duration::from_secs(5);
 const DEVICE_TIMEOUT: Duration = Duration::from_secs(100);
 const LINK_TAG: &[u8] = b"LINK";
 const PAIR_TAG: &[u8] = b"PAIR";
+const VK_ESCAPE: u16 = 0x1B;
+const SCREEN_TAG: &[u8] = b"SCREEN";
 /// Wrong PINs allowed before pairing requests are refused for a while.
 const PAIRING_FAILURES: u32 = 3;
 const PAIRING_COOLDOWN: Duration = Duration::from_secs(60);
@@ -69,6 +73,28 @@ struct State {
     network_error: Option<String>,
     notice: Option<(Instant, String)>,
     scan: Scan,
+    /// Computers that show a picture from here.
+    projections: HashMap<NodeId, Running>,
+    /// The computer whose picture is shown here.
+    showing: Option<Showing>,
+}
+
+struct Running {
+    projection: Projection,
+    is_shown: bool,
+    stop: Arc<AtomicBool>,
+}
+
+struct Showing {
+    id: NodeId,
+    outbox: Outbox,
+}
+
+impl Showing {
+    fn end(&self) {
+        self.outbox.send(Message::ScreenRefuse("it was closed there".into()));
+        self.outbox.close();
+    }
 }
 
 #[derive(Default)]
@@ -121,6 +147,8 @@ pub struct Computer {
     pub controlled: bool,
     pub latency: Option<Duration>,
     pub address: Option<String>,
+    /// How this computer uses it as a monitor, and whether it shows yet.
+    pub projection: Option<(Projection, bool)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -153,6 +181,8 @@ pub struct Snapshot {
     pub scanning: bool,
     pub addresses: Vec<String>,
     pub controlled_by: Option<String>,
+    /// The computer that uses this one as a monitor.
+    pub showing: Option<String>,
     pub locked: bool,
     pub transfer: Option<(bool, String, Progress)>,
     pub pairing: Pairing,
@@ -273,6 +303,8 @@ impl Engine {
                 network_error: None,
                 notice: None,
                 scan: Scan::default(),
+                projections: HashMap::new(),
+                showing: None,
             }),
             path,
             downloads,
@@ -321,6 +353,14 @@ impl Engine {
     pub fn handle(&self, event: InputEvent) -> bool {
         let now = Instant::now();
         let mut state = self.lock();
+        // The window with the picture often does not get the keyboard.
+        let is_escape = matches!(event, InputEvent::Key { key, down: true } if key.vk == VK_ESCAPE);
+        if is_escape && state.router.controlling().is_none() {
+            if let Some(showing) = &state.showing {
+                showing.end();
+                return true;
+            }
+        }
         let before = (state.router.controlling(), state.router.locked);
         let router = &mut state.router;
         let Outcome { swallow, actions } = match event {
@@ -375,6 +415,7 @@ impl Engine {
         let current = &mut state.settings;
         current.theme = edited.theme;
         current.find_devices = edited.find_devices;
+        current.accept_screens = edited.accept_screens;
         current.switching = edited.switching.clone();
         current.control = edited.control.clone();
         current.exchange = edited.exchange.clone();
@@ -441,6 +482,7 @@ impl Engine {
                     controlled: placement.id == active,
                     latency: link.and_then(|link| link.latency),
                     address: link.map(|link| link.remote.ip().to_string()),
+                    projection: state.projections.get(&placement.id).map(|p| (p.projection, p.is_shown)),
                 }
             })
             .collect();
@@ -450,6 +492,7 @@ impl Engine {
             scanning: state.scan.running,
             addresses: state.settings.addresses.clone(),
             controlled_by: state.controlled_by.map(name),
+            showing: state.showing.as_ref().map(|showing| name(showing.id)),
             locked: state.router.locked,
             transfer: state.transfers.iter().next().map(|(&(id, sending), &p)| (sending, name(id), p)),
             pairing: state.pairing.clone(),
@@ -531,6 +574,12 @@ impl Engine {
         self.perform(state, actions);
         for (_, link) in state.links.drain() {
             link.outbox.close();
+        }
+        for running in state.projections.values() {
+            running.stop.store(true, Ordering::SeqCst);
+        }
+        if let Some(showing) = &state.showing {
+            showing.outbox.close();
         }
         state.settings.group_key = key;
         state.router.layout = layout;
@@ -732,6 +781,7 @@ impl Engine {
         match net::read_frame(&mut stream)?.as_slice() {
             LINK_TAG => self.link(stream, Handshake::Responder),
             PAIR_TAG => self.show_pin(stream),
+            SCREEN_TAG => self.show_screen(stream),
             _ => bail!("unknown connection type"),
         }
     }
@@ -894,9 +944,143 @@ impl Engine {
                 | Message::ClipEnd) => {
                     let _ = clipboard.send(message);
                 }
-                Message::Hello { .. } | Message::Grant { .. } => bail!("unexpected message"),
+                _ => bail!("unexpected message"),
             }
         }
+    }
+
+    // ----- Using other computers as monitors -----
+
+    pub fn extra_monitors(&self) -> ExtraMonitors {
+        self.platform.extra_monitors()
+    }
+
+    /// Uses another computer as a monitor until `stop_projection`.
+    pub fn start_projection(self: &Arc<Self>, id: NodeId, projection: Projection) {
+        let mut state = self.lock();
+        let Some(address) = state.links.get(&id).map(|link| link.listening) else { return };
+        if state.projections.contains_key(&id) {
+            return;
+        }
+        let used = state.projections.values().filter(|p| p.projection == Projection::Extend).count();
+        let is_full = matches!(self.platform.extra_monitors(), ExtraMonitors::Available(count) if used >= count);
+        if projection == Projection::Extend && is_full {
+            drop(state);
+            return self.notify("All additional monitors are in use.".into());
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        state.projections.insert(id, Running { projection, is_shown: false, stop: stop.clone() });
+        let actions = state.router.set_monitor(id, true);
+        self.perform(&state, actions);
+        drop(state);
+        (self.changed)();
+        let engine = self.clone();
+        std::thread::spawn(move || {
+            let result = engine.project(id, address, projection, &stop);
+            let mut state = engine.lock();
+            let was_shown = state.projections.remove(&id).is_some_and(|running| running.is_shown);
+            state.router.set_monitor(id, false);
+            let name = state.router.layout.get(id).map_or_else(|| "The other computer".into(), |c| c.name.clone());
+            drop(state);
+            match result {
+                Err(error) if was_shown => engine.notify(format!("{name} is no longer a monitor: {error:#}")),
+                Err(error) => engine.notify(format!("{name} cannot be used as a monitor: {error:#}")),
+                Ok(()) => (engine.changed)(),
+            }
+        });
+    }
+
+    pub fn stop_projection(&self, id: NodeId) {
+        if let Some(running) = self.lock().projections.get(&id) {
+            running.stop.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// Stops showing the picture of another computer here.
+    pub fn stop_showing(&self) {
+        if let Some(showing) = &self.lock().showing {
+            showing.end();
+        }
+    }
+
+    fn project(&self, id: NodeId, address: SocketAddr, projection: Projection, stop: &AtomicBool) -> Result<()> {
+        let mut stream = net::connect(address)?;
+        net::write_frame(&mut stream, SCREEN_TAG)?;
+        let state = self.lock();
+        let (me, key) = (state.settings.id, state.settings.group_key.clone());
+        let layout = &state.router.layout;
+        let target = layout.get(id).context("it is not known")?;
+        let monitor = target.screen.monitors[0];
+        let own = layout.get(me).context("no screen is available")?.offset;
+        // The same place that the other computer has on the desk.
+        let corner = target.offset;
+        let position =
+            Point { x: corner.x + monitor.left - own.x, y: corner.y + monitor.top - own.y };
+        drop(state);
+
+        let (mut receiver, outbox) = net::secure_screen(stream, &key.0, Handshake::Initiator)
+            .context("Parapar 0.4 or newer is needed there")?;
+        let result = (|| {
+            outbox.send(Message::ScreenStart { version: SCREEN_VERSION, id: me });
+            match receiver.receive()? {
+                Message::ScreenAccept => {}
+                Message::ScreenRefuse(reason) => bail!("{}", printable(&reason)),
+                _ => bail!("unexpected answer"),
+            }
+            // Adding a monitor can take seconds.
+            outbox.keep_alive();
+            let size = (monitor.width() as u32, monitor.height() as u32);
+            let mut capture = self.platform.open_capture(projection, size, position)?;
+            if let Some(running) = self.lock().projections.get_mut(&id) {
+                running.is_shown = true;
+            }
+            (self.changed)();
+            projector::send(&mut *capture, receiver, &outbox, stop)
+        })();
+        outbox.close();
+        result
+    }
+
+    fn show_screen(self: &Arc<Self>, stream: TcpStream) -> Result<()> {
+        let key = self.lock().settings.group_key.clone();
+        let (mut receiver, outbox) = net::secure_screen(stream, &key.0, Handshake::Responder)?;
+        let result = self.show_screen_on(&mut receiver, &outbox);
+        outbox.close();
+        result
+    }
+
+    fn show_screen_on(self: &Arc<Self>, receiver: &mut Receiver, outbox: &Outbox) -> Result<()> {
+        let Message::ScreenStart { version, id } = receiver.receive()? else { bail!("unexpected first message") };
+        let mut state = self.lock();
+        let refusal = if version != SCREEN_VERSION {
+            Some("both computers need the same version of Parapar")
+        } else if !state.settings.accept_screens {
+            Some("this is switched off in its settings")
+        } else if !state.links.contains_key(&id) {
+            Some("it is not connected")
+        } else if state.showing.is_some() || !state.projections.is_empty() {
+            Some("it is already in use for another screen")
+        } else {
+            None
+        };
+        if let Some(reason) = refusal {
+            outbox.send(Message::ScreenRefuse(reason.into()));
+            return Ok(());
+        }
+        state.showing = Some(Showing { id, outbox: outbox.clone() });
+        drop(state);
+        (self.changed)();
+
+        let stage = Arc::new(Mutex::new(Stage::default()));
+        let engine = self.clone();
+        let closed = Box::new(move || engine.stop_showing());
+        let result = self.platform.open_viewer(stage.clone(), closed).and_then(|viewer| {
+            outbox.send(Message::ScreenAccept);
+            projector::show(receiver, outbox, &stage, &*viewer)
+        });
+        self.lock().showing = None;
+        (self.changed)();
+        result
     }
 
     // ----- Clipboard -----

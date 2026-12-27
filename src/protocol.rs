@@ -1,10 +1,13 @@
 //! Messages exchanged after the encrypted handshake.
 use crate::geometry::{Point, Screen};
 use crate::layout::{Layout, NodeId};
+use anyhow::{ensure, Context};
 use serde::{Deserialize, Serialize};
 
 /// Bump on any change to the types below: postcard is not self-describing.
 pub const VERSION: u16 = 2;
+/// The same for the messages of screen connections.
+pub const SCREEN_VERSION: u16 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Button {
@@ -55,6 +58,60 @@ pub enum Message {
 
     /// Pairing only: membership in the sender's group.
     Grant { key: [u8; 32], layout: Layout },
+
+    // Added in 0.4.0. These only travel on connections of their own, which
+    // older versions refuse, so `VERSION` did not have to change.
+    /// First message of a screen connection: the sender wants to use the
+    /// other computer as a monitor.
+    ScreenStart { version: u16, id: NodeId },
+    ScreenAccept,
+    ScreenRefuse(String),
+    /// A picture of this size follows, starting from black.
+    ScreenSize { width: u32, height: u32 },
+    /// Updates are larger than one message; the last part ends one.
+    ScreenPart { data: Vec<u8>, last: bool },
+    /// The update with this number is on the screen.
+    ScreenShown(u64),
+    /// Top left corner of the pointer's picture, or None while it is elsewhere.
+    ScreenPointer(Option<Point>),
+    /// `data` is a `PointerShape`, compressed.
+    ScreenPointerShape { width: u16, height: u16, data: Vec<u8> },
+}
+
+/// The picture of the pointer, as rows of blue, green, red, opacity. Colours
+/// are already multiplied by the opacity.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PointerShape {
+    pub width: u16,
+    pub height: u16,
+    pub pixels: Vec<u8>,
+}
+
+impl PointerShape {
+    /// Pointers can be enlarged in the system settings, but not beyond this.
+    pub const MAX_SIDE: u16 = 256;
+
+    fn size(width: u16, height: u16) -> Option<usize> {
+        let is_valid = width <= Self::MAX_SIDE && height <= Self::MAX_SIDE;
+        is_valid.then(|| usize::from(width) * usize::from(height) * 4)
+    }
+
+    /// None if the pointer is too large to be sent.
+    pub fn to_message(&self) -> Option<Message> {
+        let (width, height) = (self.width, self.height);
+        if Self::size(width, height) != Some(self.pixels.len()) {
+            return None;
+        }
+        let data = lz4_flex::block::compress(&self.pixels);
+        (data.len() <= 60_000).then_some(Message::ScreenPointerShape { width, height, data })
+    }
+
+    pub fn from_message(width: u16, height: u16, data: &[u8]) -> anyhow::Result<Self> {
+        let size = Self::size(width, height).context("invalid pointer")?;
+        let pixels = lz4_flex::block::decompress(data, size)?;
+        ensure!(pixels.len() == size, "invalid pointer");
+        Ok(Self { width, height, pixels })
+    }
 }
 
 impl Message {

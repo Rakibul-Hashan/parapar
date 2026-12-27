@@ -1,17 +1,18 @@
 //! Windows input capture, injection and clipboard.
-use super::{InputEvent, Platform, PointerCommand};
+use super::{Capture, ExtraMonitors, InputEvent, Platform, PointerCommand, Projection, Viewer};
 use crate::clipboard::{Content, Format};
 use crate::geometry::{Point, Rect, Screen};
 use crate::protocol::{Button, Key};
 use crate::scan::DeviceKind;
-use anyhow::{bail, ensure, Result};
+use crate::stage::Stage;
+use anyhow::{bail, ensure, Context, Result};
 use std::collections::VecDeque;
 use std::net::Ipv4Addr;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use windows_sys::core::BOOL;
 use windows_sys::Win32::Foundation::*;
@@ -29,6 +30,10 @@ use windows_sys::Win32::UI::HiDpi::*;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+mod capture;
+pub mod monitor;
+mod viewer;
 
 const CF_DIB: u32 = 8;
 const CF_UNICODETEXT: u32 = 13;
@@ -235,18 +240,11 @@ unsafe extern "system" fn keyboard_hook(code: i32, w: WPARAM, l: LPARAM) -> LRES
 }
 
 impl Platform for WindowsPlatform {
+    /// Without the additional monitors in use: other computers stand in
+    /// their place.
     fn screen(&self) -> Option<Screen> {
-        unsafe extern "system" fn collect(_: HMONITOR, _: HDC, rect: *mut RECT, data: LPARAM) -> BOOL {
-            let monitors = &mut *(data as *mut Vec<Rect>);
-            monitors.push(from_rect(&*rect));
-            1
-        }
-        let mut monitors: Vec<Rect> = Vec::new();
-        unsafe {
-            EnumDisplayMonitors(null_mut(), null(), Some(collect), &mut monitors as *mut _ as LPARAM);
-        }
-        // The primary monitor always contains the origin.
-        monitors.sort_by_key(|m| (!m.contains(Point { x: 0, y: 0 }), m.left, m.top));
+        let monitors = monitors().into_iter().filter(|(_, name)| !monitor::is_in_use(name)).map(|(area, _)| area);
+        let monitors: Vec<Rect> = monitors.collect();
         (!monitors.is_empty()).then_some(Screen { monitors })
     }
 
@@ -286,7 +284,12 @@ impl Platform for WindowsPlatform {
     }
 
     fn move_to(&self, point: Point) {
-        let bounds = self.screen_or_default().bounds();
+        // Positions are relative to all monitors together.
+        let monitors: Vec<Rect> = monitors().into_iter().map(|(area, _)| area).collect();
+        if monitors.is_empty() {
+            return;
+        }
+        let bounds = Screen { monitors }.bounds();
         let (dx, dy) = bounds.normalise(bounds.clamp(point));
         send_mouse(dx, dy, 0, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK);
     }
@@ -418,6 +421,25 @@ impl Platform for WindowsPlatform {
         neighbours
     }
 
+    fn extra_monitors(&self) -> ExtraMonitors {
+        monitor::status()
+    }
+
+    fn open_capture(&self, projection: Projection, size: (u32, u32), position: Point) -> Result<Box<dyn Capture>> {
+        let (name, extra) = match projection {
+            Projection::Extend => {
+                let extra = monitor::ExtraMonitor::connect(size, position)?;
+                (extra.name.clone(), Some(extra))
+            }
+            Projection::Duplicate => (monitor::main_monitor().context("there is no main monitor")?, None),
+        };
+        Ok(Box::new(capture::ScreenCapture::new(name, extra)?))
+    }
+
+    fn open_viewer(&self, stage: Arc<Mutex<Stage>>, closed: Box<dyn Fn() + Send>) -> Result<Box<dyn Viewer>> {
+        Ok(Box::new(viewer::ScreenViewer::open(stage, closed)?))
+    }
+
     fn gateway(&self) -> Option<Ipv4Addr> {
         let mut route: MIB_IPFORWARDROW = unsafe { std::mem::zeroed() };
         // Looking up the route to a public address sends nothing.
@@ -434,6 +456,23 @@ impl WindowsPlatform {
             monitors: vec![Rect { left: 0, top: 0, right: 1920, bottom: 1080 }],
         })
     }
+}
+
+/// Area and device name of each monitor, the primary one first.
+fn monitors() -> Vec<(Rect, String)> {
+    unsafe extern "system" fn collect(monitor: HMONITOR, _: HDC, area: *mut RECT, data: LPARAM) -> BOOL {
+        let monitors = &mut *(data as *mut Vec<(Rect, String)>);
+        let mut info: MONITORINFOEXW = std::mem::zeroed();
+        info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+        GetMonitorInfoW(monitor, (&mut info as *mut MONITORINFOEXW).cast());
+        monitors.push((from_rect(&*area), from_wide(&info.szDevice)));
+        1
+    }
+    let mut monitors: Vec<(Rect, String)> = Vec::new();
+    unsafe { EnumDisplayMonitors(null_mut(), null(), Some(collect), &mut monitors as *mut _ as LPARAM) };
+    // The primary monitor always contains the origin.
+    monitors.sort_by_key(|(m, _)| (!m.contains(Point { x: 0, y: 0 }), m.left, m.top));
+    monitors
 }
 
 fn from_rect(r: &RECT) -> Rect {
@@ -566,6 +605,12 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(Some(0)).collect()
 }
 
+/// Text up to the first zero.
+fn from_wide(text: &[u16]) -> String {
+    let length = text.iter().position(|&unit| unit == 0).unwrap_or(text.len());
+    String::from_utf16_lossy(&text[..length])
+}
+
 // ----- Application services -----
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -614,6 +659,13 @@ pub fn start_replacement(as_administrator: bool, arguments: &str) -> Result<()> 
         ShellExecuteW(null_mut(), verb.as_ptr(), program.as_ptr(), arguments.as_ptr(), null(), SW_SHOWNORMAL)
     };
     ensure!(result as isize > 32, "the new copy did not start");
+    Ok(())
+}
+
+pub fn open_display_settings() -> Result<()> {
+    let (verb, page) = (wide("open"), wide("ms-settings:display"));
+    let result = unsafe { ShellExecuteW(null_mut(), verb.as_ptr(), page.as_ptr(), null(), null(), SW_SHOWNORMAL) };
+    ensure!(result as isize > 32, "the display settings did not open");
     Ok(())
 }
 

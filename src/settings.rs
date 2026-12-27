@@ -65,6 +65,8 @@ pub struct Settings {
     pub theme: Theme,
     /// Look for devices without Parapar on the local network as well.
     pub find_devices: bool,
+    /// Other computers of the group may use this one as a monitor.
+    pub accept_screens: bool,
     pub switching: Switching,
     pub control: Control,
     pub exchange: Exchange,
@@ -109,6 +111,7 @@ impl Default for Settings {
             addresses: Vec::new(),
             theme: Theme::System,
             find_devices: true,
+            accept_screens: true,
             switching: Switching::default(),
             control: Control::default(),
             exchange: Exchange::default(),

@@ -4,6 +4,7 @@ use super::theme::{self, Palette};
 use super::{system, widgets, App, Page};
 use eframe::egui::{self, vec2, Margin, Rect, RichText, TextEdit, Ui, UiBuilder};
 use parapar::engine::Snapshot;
+use parapar::platform::Projection;
 use parapar::settings::{Modifier, Theme};
 
 const HERO_WIDTH: f32 = 292.0;
@@ -14,6 +15,7 @@ impl App {
     pub fn settings_page(&mut self, ui: &mut Ui, snapshot: &Snapshot, palette: &Palette) {
         let page = self.page;
         let (title, subtitle) = match page {
+            Page::Extend => ("Extend", "Use the screen of another computer as a monitor of this one."),
             Page::Switching => ("Switching", "How the pointer moves from one computer to another."),
             Page::Clipboard => ("Clipboard", "Copy on one computer, paste on another."),
             Page::Control => ("Mouse & display", "While you control another computer from this one."),
@@ -24,11 +26,12 @@ impl App {
         let area = ui.available_rect_before_wrap();
         let (left, right) = area.split_left_right_at_x(area.right() - HERO_WIDTH);
         let hero = Rect::from_min_size(right.min, vec2(HERO_WIDTH, (area.height() - 24.0).min(400.0)));
-        let (label, text, colors, art) = self.summary();
+        let (label, text, colors, art) = self.summary(snapshot);
         widgets::hero(ui, hero, label, &text, colors, art, palette);
         ui.scope_builder(UiBuilder::new().max_rect(left.with_max_x(left.right() - GAP)), |ui| {
             widgets::scroll(ui, title, |ui| {
                 match page {
+                    Page::Extend => self.extend_page(ui, snapshot, palette),
                     Page::Switching => self.switching_page(ui, palette),
                     Page::Clipboard => self.clipboard_page(ui, palette),
                     Page::Control => self.control_page(ui, palette),
@@ -41,9 +44,22 @@ impl App {
     }
 
     /// The current settings of a page in one sentence.
-    fn summary(&self) -> (&'static str, String, &'static Gradient, Art) {
+    fn summary(&self, snapshot: &Snapshot) -> (&'static str, String, &'static Gradient, Art) {
         let s = &self.settings;
         match self.page {
+            Page::Extend => {
+                let count = |wanted| {
+                    let shown = snapshot.computers.iter().filter_map(|c| c.projection);
+                    shown.filter(|&(projection, is_shown)| is_shown && projection == wanted).count()
+                };
+                let text = match (count(Projection::Extend), count(Projection::Duplicate)) {
+                    (0, 0) => "Every computer shows its own desktop",
+                    (0, _) => "This desktop is also shown on another computer",
+                    (1, _) => "This desktop continues on another computer",
+                    _ => "This desktop continues on other computers",
+                };
+                ("Now", text.into(), &shapes::VIOLET, Art::Fans)
+            }
             Page::Switching => {
                 let key = match s.switching.modifier {
                     Modifier::None => "",

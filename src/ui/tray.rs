@@ -1,7 +1,7 @@
 //! The icon in the notification area.
 use anyhow::Result;
 use parapar::engine::Engine;
-use parapar::platform::windows::MainWindow;
+use parapar::platform::windows::{monitor, MainWindow};
 use std::cell::RefCell;
 use std::sync::Arc;
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
@@ -56,5 +56,6 @@ pub fn install(engine: &Arc<Engine>, window: MainWindow) -> Result<()> {
 /// connections and release anything still held.
 pub fn quit() -> ! {
     TRAY.with(|tray| tray.take());
+    monitor::disconnect_all();
     std::process::exit(0)
 }

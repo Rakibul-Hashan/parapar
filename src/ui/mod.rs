@@ -1,6 +1,7 @@
 //! The application window. It shows engine snapshots and sends commands back.
 mod computers;
 mod devices;
+mod extend;
 mod pairing;
 mod pages;
 mod shapes;
@@ -15,7 +16,7 @@ use parapar::engine::{Engine, Pairing, Snapshot};
 use parapar::platform::windows::{self as system, MainWindow, SingleInstance, WindowsPlatform};
 use parapar::settings::Settings;
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock, Weak};
+use std::sync::{mpsc, Arc, OnceLock, Weak};
 use theme::{icon, Palette};
 
 const ICON: &[u8] = include_bytes!("../../assets/icon.png");
@@ -52,6 +53,7 @@ pub fn run() -> Result<()> {
     let options = parse_options()?;
     let Some(instance) = SingleInstance::acquire(options.replace) else { return Ok(()) };
     let platform = Arc::new(WindowsPlatform::new());
+    system::monitor::disconnect_all();
     let folder = options.folder.map_or_else(Settings::default_folder, Ok)?;
 
     let shell: Arc<OnceLock<Shell>> = Arc::default();
@@ -133,6 +135,7 @@ impl Shell {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
     Computers,
+    Extend,
     Switching,
     Clipboard,
     Control,
@@ -141,8 +144,9 @@ enum Page {
 }
 
 impl Page {
-    const TABS: [(Page, &'static str); 5] = [
+    const TABS: [(Page, &'static str); 6] = [
         (Page::Computers, "Computers"),
+        (Page::Extend, "Extend"),
         (Page::Switching, "Switching"),
         (Page::Clipboard, "Clipboard"),
         (Page::Control, "Mouse & display"),
@@ -166,6 +170,8 @@ struct App {
     address: String,
     pin: String,
     confirm_leave: bool,
+    /// Set while the display driver is being installed or removed.
+    driver_change: Option<mpsc::Receiver<Result<()>>>,
     error: Option<String>,
 }
 
@@ -189,6 +195,7 @@ impl App {
             address: String::new(),
             pin: String::new(),
             confirm_leave: false,
+            driver_change: None,
             error: None,
         })
     }
@@ -218,7 +225,7 @@ impl App {
         });
         // Centred in the window; the width is known after the first frame.
         let id = ui.scope_id().with("tabs");
-        let width: f32 = ui.data(|data| data.get_temp(id)).unwrap_or(570.0);
+        let width: f32 = ui.data(|data| data.get_temp(id)).unwrap_or(640.0);
         let tabs = Rect::from_center_size(bar.center(), vec2(width, bar.height()));
         let builder = UiBuilder::new().max_rect(tabs).layout(Layout::left_to_right(Align::Center));
         let shown = ui.scope_builder(builder, |ui| {
@@ -236,6 +243,9 @@ impl App {
     fn banners(&mut self, ui: &mut Ui, snapshot: &Snapshot, palette: &Palette) {
         if let Some(name) = &snapshot.controlled_by {
             widgets::banner(ui, &format!("{name} is controlling this computer"), palette.good, palette);
+        }
+        if let Some(name) = &snapshot.showing {
+            widgets::banner(ui, &format!("{name} is using this screen as a monitor"), palette.good, palette);
         }
         if let Some((sending, name, progress)) = &snapshot.transfer {
             widgets::transfer(ui, *sending, name, *progress, palette);
@@ -265,6 +275,7 @@ impl eframe::App for App {
                 context.request_repaint();
             }
         }
+        self.finish_driver_change();
         let snapshot = self.engine.snapshot();
         let palette = Palette::current(ui, self.grain.id());
         shapes::background(ui.painter(), ui.max_rect(), &palette);

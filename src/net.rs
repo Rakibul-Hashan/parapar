@@ -32,6 +32,8 @@ const MAX_BULK: usize = 4;
 /// Clipboard data shares the connection with input. A small socket buffer keeps
 /// it from piling up in front of the next mouse movement.
 const SEND_BUFFER: usize = 64 * 1024;
+/// Pictures need more to keep a fast network busy.
+const SCREEN_SEND_BUFFER: usize = 512 * 1024;
 
 pub enum Handshake {
     Initiator,
@@ -51,9 +53,23 @@ struct Sender {
 }
 
 /// Authenticates the connection and starts its writer thread.
-pub fn secure(mut stream: TcpStream, key: &[u8; 32], role: Handshake) -> Result<(Receiver, Outbox)> {
+pub fn secure(stream: TcpStream, key: &[u8; 32], role: Handshake) -> Result<(Receiver, Outbox)> {
+    secure_with(stream, key, role, SEND_BUFFER)
+}
+
+/// The same for a connection that carries pictures.
+pub fn secure_screen(stream: TcpStream, key: &[u8; 32], role: Handshake) -> Result<(Receiver, Outbox)> {
+    secure_with(stream, key, role, SCREEN_SEND_BUFFER)
+}
+
+fn secure_with(
+    mut stream: TcpStream,
+    key: &[u8; 32],
+    role: Handshake,
+    send_buffer: usize,
+) -> Result<(Receiver, Outbox)> {
     stream.set_nodelay(true)?;
-    socket2::SockRef::from(&stream).set_send_buffer_size(SEND_BUFFER)?;
+    socket2::SockRef::from(&stream).set_send_buffer_size(send_buffer)?;
     stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT))?;
     stream.set_write_timeout(Some(LINK_TIMEOUT))?;
 
@@ -195,6 +211,22 @@ impl Outbox {
         true
     }
 
+    /// Pings from now on until the connection closes, for connections on which
+    /// nothing else may happen for a while.
+    pub fn keep_alive(&self) {
+        let outbox = self.clone();
+        std::thread::spawn(move || {
+            while !outbox.is_closed() {
+                outbox.send(Message::Ping(0));
+                std::thread::sleep(LINK_TIMEOUT / 4);
+            }
+        });
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.shared.0.lock().unwrap().closed
+    }
+
     pub fn close(&self) {
         let (queue, ready) = &*self.shared;
         queue.lock().unwrap().closed = true;
@@ -223,7 +255,9 @@ impl Outbox {
 
 impl Queue {
     fn push(&mut self, message: Message) {
-        if let (Message::Move(_), Some(last @ Message::Move(_))) = (&message, self.input.back_mut()) {
+        if let (Message::Move(_), Some(last @ Message::Move(_)))
+        | (Message::ScreenPointer(_), Some(last @ Message::ScreenPointer(_))) = (&message, self.input.back_mut())
+        {
             *last = message;
             return;
         }

@@ -169,6 +169,10 @@ impl App {
                         if ui.button("Remove").clicked() {
                             self.engine.forget(computer.placement.id);
                         }
+                    } else if computer.projection.is_some() {
+                        if ui.add(widgets::primary("Stop", palette)).clicked() {
+                            self.engine.stop_projection(computer.placement.id);
+                        }
                     } else if !computer.is_me && ui.add(widgets::primary("Control now", palette)).clicked() {
                         self.engine.switch_to(computer.placement.id);
                     }
@@ -249,6 +253,8 @@ fn paint_screen(
         "This computer".to_owned()
     } else if !computer.online {
         "Offline".to_owned()
+    } else if computer.projection.is_some() {
+        "Used as a monitor".to_owned()
     } else {
         format!("{} × {}", pixels.width(), pixels.height())
     };

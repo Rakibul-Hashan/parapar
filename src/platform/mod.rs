@@ -1,9 +1,13 @@
 //! What the core needs from an operating system.
 use crate::clipboard::Content;
-use crate::geometry::{Point, Screen};
-use crate::protocol::{Button, Key};
+use crate::geometry::{Point, Rect, Screen};
+use crate::protocol::{Button, Key, PointerShape};
 use crate::scan::DeviceKind;
+use crate::stage::Stage;
+use anyhow::Result;
 use std::net::Ipv4Addr;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 #[cfg(windows)]
 pub mod windows;
@@ -21,6 +25,48 @@ pub enum InputEvent {
     Button { button: Button, down: bool },
     Wheel { dx: i16, dy: i16 },
     Key { key: Key, down: bool },
+}
+
+/// What another computer shows when it is used as a monitor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Projection {
+    /// An additional monitor for this computer.
+    Extend,
+    /// The same picture as this computer's main monitor.
+    Duplicate,
+}
+
+/// Whether this computer can have additional monitors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExtraMonitors {
+    /// The driver has to be installed first.
+    NotInstalled,
+    /// This many can be in use at the same time.
+    Available(usize),
+    /// There is no driver for this kind of computer.
+    Unsupported,
+}
+
+/// The picture of one monitor. An additional monitor disappears on drop.
+pub trait Capture {
+    fn size(&self) -> (u32, u32);
+
+    /// Waits up to `wait` for a change. Returns true if `image` was updated;
+    /// it is resized to fit `size`, which may have changed as well.
+    fn next(&mut self, wait: Duration, image: &mut Vec<u8>) -> Result<bool>;
+
+    /// Where to draw the pointer: the top left corner of its shape.
+    /// None if it is on another monitor, hidden, or part of the image.
+    fn pointer(&mut self) -> Option<Point>;
+
+    /// The shape of the pointer, if it changed since the last call.
+    fn pointer_shape(&mut self) -> Option<PointerShape>;
+}
+
+/// A window that covers a whole monitor. It closes on drop.
+pub trait Viewer {
+    /// Draws these parts of the picture again, or all of it if empty.
+    fn refresh(&self, areas: &[Rect]);
 }
 
 pub trait Platform: Send + Sync {
@@ -49,4 +95,11 @@ pub trait Platform: Send + Sync {
     fn neighbours(&self) -> Vec<Ipv4Addr>;
     /// The router that leads to the internet.
     fn gateway(&self) -> Option<Ipv4Addr>;
+
+    fn extra_monitors(&self) -> ExtraMonitors;
+    /// Starts to capture. An additional monitor gets a size close to `size`
+    /// and is put at `position` next to the existing ones.
+    fn open_capture(&self, projection: Projection, size: (u32, u32), position: Point) -> Result<Box<dyn Capture>>;
+    /// Covers the main monitor. `closed` is called if the user closes it.
+    fn open_viewer(&self, stage: Arc<Mutex<Stage>>, closed: Box<dyn Fn() + Send>) -> Result<Box<dyn Viewer>>;
 }

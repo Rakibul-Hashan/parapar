@@ -1,12 +1,16 @@
 //! Whole engines talking over real encrypted sockets, with fake desktops.
+use anyhow::Result;
 use parapar::clipboard::{Content, Format};
 use parapar::engine::{Engine, Pairing};
 use parapar::geometry::{Point, Rect, Screen};
 use parapar::layout::NodeId;
-use parapar::platform::{InputEvent, Platform, PointerCommand};
-use parapar::protocol::{Button, Key};
+use parapar::platform::{
+    Capture, ExtraMonitors, InputEvent, Platform, PointerCommand, Projection, Viewer,
+};
+use parapar::protocol::{Button, Key, PointerShape};
 use parapar::scan::DeviceKind;
 use parapar::settings::Settings;
+use parapar::stage::Stage;
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -20,10 +24,15 @@ enum Seen {
     Key(u16, bool),
 }
 
+/// What an open viewer shows, and what its user calls by closing it.
+type OpenViewer = (Arc<Mutex<Stage>>, Box<dyn Fn() + Send>);
+
 struct Desktop {
     size: (i32, i32),
     seen: Mutex<Vec<Seen>>,
     clipboard: Mutex<(u32, Option<Content>)>,
+    capture_position: Mutex<Option<Point>>,
+    viewer: Mutex<Option<OpenViewer>>,
 }
 
 impl Desktop {
@@ -74,6 +83,48 @@ impl Platform for Desktop {
     fn gateway(&self) -> Option<Ipv4Addr> {
         None
     }
+    fn extra_monitors(&self) -> ExtraMonitors {
+        ExtraMonitors::Available(1)
+    }
+    fn open_capture(&self, _: Projection, size: (u32, u32), position: Point) -> Result<Box<dyn Capture>> {
+        *self.capture_position.lock().unwrap() = Some(position);
+        Ok(Box::new(Stripes { size, step: 0 }))
+    }
+    fn open_viewer(&self, stage: Arc<Mutex<Stage>>, closed: Box<dyn Fn() + Send>) -> Result<Box<dyn Viewer>> {
+        *self.viewer.lock().unwrap() = Some((stage, closed));
+        Ok(Box::new(Window))
+    }
+}
+
+/// A monitor with a picture that changes all the time.
+struct Stripes {
+    size: (u32, u32),
+    step: u8,
+}
+
+impl Capture for Stripes {
+    fn size(&self) -> (u32, u32) {
+        self.size
+    }
+    fn next(&mut self, wait: Duration, image: &mut Vec<u8>) -> Result<bool> {
+        std::thread::sleep(wait);
+        self.step = self.step.wrapping_add(1);
+        image.clear();
+        image.resize((self.size.0 * self.size.1 * 4) as usize, self.step);
+        Ok(true)
+    }
+    fn pointer(&mut self) -> Option<Point> {
+        Some(Point { x: self.step.into(), y: 7 })
+    }
+    fn pointer_shape(&mut self) -> Option<PointerShape> {
+        (self.step == 1).then(|| PointerShape { width: 2, height: 1, pixels: vec![9; 8] })
+    }
+}
+
+struct Window;
+
+impl Viewer for Window {
+    fn refresh(&self, _: &[Rect]) {}
 }
 
 /// One simulated computer. Its files are removed at the end.
@@ -99,8 +150,13 @@ impl Pc {
         let folder = std::env::temp_dir().join(format!("parapar-pc-{:x}", settings.id));
         let path = folder.join("settings.toml");
         settings.save(&path).unwrap();
-        let desktop =
-            Arc::new(Desktop { size, seen: Mutex::default(), clipboard: Mutex::new((0, None)) });
+        let desktop = Arc::new(Desktop {
+            size,
+            seen: Mutex::default(),
+            clipboard: Mutex::new((0, None)),
+            capture_position: Mutex::default(),
+            viewer: Mutex::default(),
+        });
         let engine = Engine::new(path, folder.join("received"), desktop.clone(), Box::new(|| ()));
         engine.start();
         Pc { engine, desktop, id: settings.id, address: format!("127.0.0.1:{port}"), folder }
@@ -108,7 +164,10 @@ impl Pc {
 
     fn pair_with(&self, other: &Pc) {
         self.engine.pair_with(other.address.clone());
-        eventually("PIN prompt", || matches!(self.engine.snapshot().pairing, Pairing::EnterPin { .. }));
+        eventually("PIN prompt", || {
+            matches!(self.engine.snapshot().pairing, Pairing::EnterPin { .. })
+                && matches!(other.engine.snapshot().pairing, Pairing::ShowPin { .. })
+        });
         let Pairing::ShowPin { pin, .. } = other.engine.snapshot().pairing else { panic!("no PIN shown") };
         self.engine.enter_pin(pin);
         eventually("connection", || self.sees(other) && other.sees(self));
@@ -277,4 +336,51 @@ fn a_frozen_computer_loses_control_and_reconnects() {
     eventually("release", || b.desktop.has(Seen::Key(30, false)));
     *frozen.lock().unwrap() = false;
     eventually("reconnection", || a.sees(&b) && b.sees(&a));
+}
+
+#[test]
+fn another_computer_becomes_a_monitor_until_either_side_ends_it() {
+    let (desk, laptop) = (Pc::start("desk", (640, 400)), Pc::start("laptop", (320, 200)));
+    laptop.pair_with(&desk);
+    let projection = |pc: &Pc| pc.engine.snapshot().computers.iter().find_map(|c| c.projection);
+    let start = || {
+        *laptop.desktop.viewer.lock().unwrap() = None;
+        desk.engine.start_projection(laptop.id, Projection::Extend);
+        eventually("the picture", || {
+            let viewer = laptop.desktop.viewer.lock().unwrap();
+            viewer.as_ref().is_some_and(|(stage, _)| {
+                let stage = stage.lock().unwrap();
+                let size = (stage.picture.width, stage.picture.height);
+                size == (320, 200) && stage.pointer.is_some_and(|p| p.x > 20) && stage.picture.pixels[0] > 20
+            })
+        });
+    };
+
+    start();
+    assert_eq!(projection(&desk), Some((Projection::Extend, true)));
+    assert_eq!(laptop.engine.snapshot().showing.as_deref(), Some("desk"));
+    // On the right of the main monitor, like in the layout.
+    assert_eq!(*desk.desktop.capture_position.lock().unwrap(), Some(Point { x: 640, y: 0 }));
+    assert!(!desk.push((600, 100), (639, 100)), "the pointer belongs to the additional monitor");
+    desk.engine.stop_projection(laptop.id);
+    eventually("the end", || projection(&desk).is_none() && laptop.engine.snapshot().showing.is_none());
+    assert_eq!(desk.engine.snapshot().notice, None);
+
+    start();
+    let (_, close) = laptop.desktop.viewer.lock().unwrap().take().unwrap();
+    close();
+    eventually("the end", || projection(&desk).is_none() && laptop.engine.snapshot().showing.is_none());
+    assert!(desk.engine.snapshot().notice.unwrap().contains("closed there"));
+
+    start();
+    let escape = |down| InputEvent::Key { key: Key { scan: 1, extended: false, vk: 0x1B }, down };
+    assert!(laptop.engine.handle(escape(true)));
+    eventually("the end", || projection(&desk).is_none() && laptop.engine.snapshot().showing.is_none());
+    assert!(!laptop.engine.handle(escape(true)), "Esc works as usual again");
+
+    laptop.engine.update_settings(&Settings { accept_screens: false, ..laptop.engine.settings() });
+    desk.engine.start_projection(laptop.id, Projection::Duplicate);
+    eventually("the refusal", || projection(&desk).is_none());
+    assert!(desk.engine.snapshot().notice.unwrap().contains("switched off"));
+    assert!(desk.push((600, 100), (639, 100)), "the pointer can cross again");
 }

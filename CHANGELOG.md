@@ -2,6 +2,31 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [SemVer](https://semver.org/).
 
+## [0.4.0] - 2026-12-27
+
+Use the screen of another PC as a monitor.
+
+### Added
+
+- New page "Extend", next to "Computers". It is a separate mode: the other PC's desktop is not controlled, its screen becomes part of this PC's desktop.
+- "Extend" makes the other PC an additional monitor. Drag windows onto it as with any monitor. It gets the position it has on the Computers page and its own screen size where possible. Two PCs can be additional monitors at the same time.
+- "Duplicate" shows the main monitor of this PC on the other one, for presentations. It needs no driver.
+- On the PC that is used as a monitor, press Esc or click the note at the top to stop.
+- "Let others use this screen" turns this off for a PC. It is on at first, only for PCs in your group.
+- "Set up additional monitors" installs the display driver that Extend needs, after Windows asks for permission. "Remove" takes it out again.
+
+### Details
+
+- The picture travels over the same encryption as everything else, on a connection of its own, so the mouse and keyboard stay fast. Only the parts that change are sent. On a slow network the picture gets coarser while it moves and sharp again when it stands still.
+- The driver is the open source Virtual Display Driver (release 25.7.23, MIT license), unchanged and signed by SignPath Foundation.
+- 0.4.0 still shares the mouse, keyboard and clipboard with 0.2.0 and 0.3.0. Extend and Duplicate need 0.4.0 on both PCs.
+
+### Limits
+
+- Extend has not been tried on real Windows yet. The driver only runs there, and this version was tested between two simulated desktops (Wine). Duplicate, installing and removing were tested in that way.
+- No sound, no touch input and no HDR on the additional monitor.
+- Not available for extending from PCs with an ARM processor. They can duplicate, and they can be used as a monitor.
+
 ## [0.3.0] - 2026-12-27
 
 A new look, and a list of every device on your network.

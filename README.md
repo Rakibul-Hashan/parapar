@@ -19,6 +19,23 @@ What changed in each version is under **What's new** in the app, and in `CHANGEL
 | Backspace | Return to this computer |
 | L | Pause or resume switching |
 
+## Another PC as a monitor
+
+The **Extend** page is a separate mode. Instead of controlling the other PC, it uses its screen.
+
+1. Connect both PCs as above. Both need version 0.4.
+2. Open **Extend** and click **Install** once. Windows asks for administrator rights and whether to trust
+   SignPath Foundation, which signs the driver.
+3. Click **Extend** next to the other PC. Its screen is now a monitor of this PC.
+4. To stop, click **Stop**, or press Esc on the other PC.
+
+**Duplicate** shows the main monitor on the other PC and needs no driver.
+
+The driver is the open source [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver).
+It runs outside the Windows kernel. Its additional monitors are disconnected while they are not in use.
+If the screen stays black after an update of the graphics driver, start Windows in safe mode and remove
+"Virtual Display Driver" in Device Manager; this is a known problem of that project.
+
 ## Devices on the network
 
 The Computers page lists everything on the same network. Only computers with Parapar open can connect.
@@ -26,10 +43,10 @@ While that page is open, Parapar sends mDNS, NetBIOS and SSDP questions to the l
 30 seconds. It opens no connections to the devices and sends nothing outside the network. Turn it off with
 **Find all devices**.
 
-## Known limits in 0.3
+## Known limits in 0.4
 
 - Macs, Linux computers and phones are listed but cannot connect.
-
+- Extend is not tested on real Windows yet; everything else was tested between two Wine desktops.
 - Runs on Windows only.
 - Files are copied and pasted, not dragged from one PC to another. They travel when you copy, so large
   files need a moment before you can paste.
@@ -37,7 +54,6 @@ While that page is open, Parapar sends mDNS, NetBIOS and SSDP questions to the l
   The login screen, UAC prompts and Ctrl+Alt+Del cannot be controlled.
 - The pointer is positioned absolutely, so games that capture the mouse may not work on another PC.
 - The app is not code-signed, so Windows SmartScreen may warn the first time.
-- Tested between two Wine desktops and simulated network devices, not yet on physical PCs.
 
 ## Security
 
@@ -57,6 +73,8 @@ While that page is open, Parapar sends mDNS, NetBIOS and SSDP questions to the l
 | `src/net.rs` | Encrypted transport (`Noise_NNpsk0_25519_ChaChaPoly_BLAKE2s`) and discovery |
 | `src/pairing.rs` | PIN pairing |
 | `src/scan.rs` | Finding and naming other devices on the network |
+| `src/projector.rs` | Sending a monitor to another PC and showing it there |
+| `src/video.rs`, `src/stage.rs` | Compressing the changes of a picture, and drawing it |
 | `src/clipboard.rs` | Detecting, sending and receiving clipboard content |
 | `src/platform/` | Operating system interface, with the Windows implementation |
 | `src/ui/` | Window and notification icon |
@@ -77,3 +95,6 @@ Parapar is original code. ShareMouse was studied for its feature set only: no Sh
 artwork or protocol is used here, and the two programs cannot talk to each other.
 The Urbanist font is included under the SIL Open Font License, and some Phosphor icons under the MIT
 license. Both texts are in `assets/fonts/`.
+The display driver in `assets/display-driver/` is the unchanged release 25.7.23 of Virtual Display Driver, under
+the MIT license in the same folder. The JPEG encoder `jpeg-encoder` is based in part on the work of the
+Independent JPEG Group.
