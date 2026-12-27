@@ -451,6 +451,7 @@ impl Engine {
         let current = &mut state.settings;
         current.theme = edited.theme;
         current.find_devices = edited.find_devices;
+        current.find_updates = edited.find_updates;
         current.accept_screens = edited.accept_screens;
         current.accept_phones = edited.accept_phones;
         current.switching = edited.switching.clone();

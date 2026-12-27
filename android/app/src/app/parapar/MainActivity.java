@@ -3,6 +3,8 @@ package app.parapar;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
+import android.content.ComponentName;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -43,6 +45,7 @@ public final class MainActivity extends Activity {
     private static final int ASK_NOTIFICATIONS = 2;
     private static final int PIN_LENGTH = 6;
     private static final long REFRESH = 2000;
+    private static final String DOWNLOADS = "https://github.com/Rakibul-Hashan/parapar/releases/latest";
     private static final Pattern IP_ADDRESS =
             Pattern.compile("((25[0-5]|2[0-4]\\d|1?\\d?\\d)(\\.(?!$)|$)){4}");
 
@@ -65,6 +68,7 @@ public final class MainActivity extends Activity {
     private TextView problem;
     private LinearLayout pcs;
     private TextView controlText;
+    /** These two stay null in the app without the control service. */
     private TextView restrictedText;
     private LinearLayout controlButtons;
     /** What the list shows, to leave it alone while nothing changes. */
@@ -211,6 +215,16 @@ public final class MainActivity extends Activity {
         card.addView(head);
         controlText = ui.text("", 14.5f, R.color.muted);
         card.addView(controlText, ui.place(FILL, WRAP, 0, 12));
+        if (!hasControl()) {
+            controlText.setText(R.string.control_missing);
+            card.addView(ui.button(R.string.download_page, false, new Runnable() {
+                @Override
+                public void run() {
+                    openDownloads();
+                }
+            }), ui.place(FILL, WRAP, 0, 14));
+            return card;
+        }
         restrictedText = ui.text(getString(R.string.control_restricted), 14.5f, R.color.muted);
         card.addView(restrictedText, ui.place(FILL, WRAP, 0, 8));
         controlButtons = ui.row();
@@ -230,6 +244,24 @@ public final class MainActivity extends Activity {
         }), ui.place(0, WRAP, 1, 0));
         card.addView(controlButtons, ui.place(FILL, WRAP, 0, 14));
         return card;
+    }
+
+    /** The normal app leaves the service out, see build.sh. */
+    private boolean hasControl() {
+        try {
+            getPackageManager().getServiceInfo(new ComponentName(this, ControlService.class), 0);
+            return true;
+        } catch (PackageManager.NameNotFoundException missing) {
+            return false;
+        }
+    }
+
+    private void openDownloads() {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(DOWNLOADS)));
+        } catch (ActivityNotFoundException error) {
+            showProblem(getString(R.string.no_browser, DOWNLOADS));
+        }
     }
 
     private View createTile(String symbol, float[][] colors) {
@@ -261,12 +293,18 @@ public final class MainActivity extends Activity {
             problem.setVisibility(View.GONE);
         }
 
+        if (controlButtons != null) {
+            updateControl();
+        }
+        updatePcs(isIdle);
+    }
+
+    private void updateControl() {
         boolean canControl = ControlService.current() != null;
         controlText.setText(canControl ? R.string.control_on : R.string.control_off);
         boolean canBeRestricted = Build.VERSION.SDK_INT >= 33;
         restrictedText.setVisibility(canControl || !canBeRestricted ? View.GONE : View.VISIBLE);
         controlButtons.setVisibility(canControl ? View.GONE : View.VISIBLE);
-        updatePcs(isIdle);
     }
 
     private void showProblem(String text) {

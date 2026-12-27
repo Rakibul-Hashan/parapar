@@ -37,7 +37,10 @@ impl App {
                     Page::Switching => self.switching_page(ui, palette),
                     Page::Clipboard => self.clipboard_page(ui, palette),
                     Page::Control => self.control_page(ui, palette),
-                    Page::News => news_page(ui, palette),
+                    Page::News => {
+                        self.update_card(ui, palette);
+                        news_page(ui, palette);
+                    },
                     Page::General | Page::Computers => self.general_page(ui, snapshot, palette),
                 }
                 ui.add_space(18.0);
@@ -268,7 +271,7 @@ impl App {
         });
     }
 
-    fn replace(&mut self, as_administrator: bool) {
+    pub fn replace(&mut self, as_administrator: bool) {
         self.engine.update_settings(&self.settings);
         self.engine.save_now();
         match system::start_replacement(as_administrator, "") {

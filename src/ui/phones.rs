@@ -6,7 +6,7 @@ use eframe::egui::{self, vec2, Align2, Color32, RichText, Sense, Ui};
 use parapar::engine::{PhoneUse, Snapshot};
 
 const STEPS: [(&str, &str); 4] = [
-    ("1.  Install the app on the phone", "Copy parapar.apk to an Android phone (version 10 or newer) and open it there."),
+    ("1.  Install the app on the phone", "Open the download page on an Android phone (version 10 or newer) and choose Parapar-Android.apk."),
     ("2.  Use the same Wi-Fi", "The app lists every PC on the network that has Parapar open."),
     ("3.  Tap this PC and type the PIN", "The PIN appears here. This is needed only once."),
     ("4.  Choose what to do", "“Show on PC” opens a window here. “Control PC” shows this desktop on the phone."),
@@ -29,12 +29,20 @@ impl App {
                 if index > 0 {
                     widgets::divider(ui, palette);
                 }
-                widgets::row(ui, label, detail, palette, |_| ());
+                widgets::row(ui, label, detail, palette, |ui| {
+                    if index == 0 {
+                        self.page_button(ui);
+                    }
+                });
             }
         });
         widgets::card(ui, palette, |ui| {
             let detail = "Phones that joined with the PIN can show their screen here and control this PC.";
             widgets::toggle_row(ui, "Let phones connect", detail, &mut self.settings.accept_phones, palette);
+            widgets::divider(ui, palette);
+            let detail = "Seeing the phone needs no special permission. To click and type on it, install \
+                          Parapar-Android-Control.apk and turn on “Parapar control” in the app.";
+            widgets::row(ui, "Control the phone from here", detail, palette, |_| ());
             widgets::divider(ui, palette);
             let detail = "Click is a tap, and the wheel scrolls. The right button is Back, the middle one is Home. \
                           Type on the keyboard, and paste with Ctrl+V.";

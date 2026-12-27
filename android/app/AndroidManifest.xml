@@ -48,7 +48,10 @@
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
 
-        <!-- Only the system can bind to it, because of the permission. -->
+        <!-- control:begin -->
+        <!-- Only the system can bind to it, because of the permission.
+             build.sh leaves this out of the normal app: Google Play Protect refuses
+             to install downloaded apps that declare an accessibility service. -->
         <service
             android:name=".ControlService"
             android:exported="true"
@@ -61,5 +64,6 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/control" />
         </service>
+        <!-- control:end -->
     </application>
 </manifest>

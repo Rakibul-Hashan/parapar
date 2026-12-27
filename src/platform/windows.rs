@@ -32,6 +32,7 @@ use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 mod capture;
+pub mod http;
 pub mod monitor;
 mod phone;
 mod viewer;
@@ -703,9 +704,14 @@ pub fn start_replacement(as_administrator: bool, arguments: &str) -> Result<()> 
 }
 
 pub fn open_display_settings() -> Result<()> {
-    let (verb, page) = (wide("open"), wide("ms-settings:display"));
+    open_page("ms-settings:display")
+}
+
+/// Opens a page of the settings, or a web page in the browser.
+pub fn open_page(address: &str) -> Result<()> {
+    let (verb, page) = (wide("open"), wide(address));
     let result = unsafe { ShellExecuteW(null_mut(), verb.as_ptr(), page.as_ptr(), null(), null(), SW_SHOWNORMAL) };
-    ensure!(result as isize > 32, "the display settings did not open");
+    ensure!(result as isize > 32, "{address} did not open");
     Ok(())
 }
 

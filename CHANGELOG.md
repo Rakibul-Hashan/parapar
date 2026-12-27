@@ -2,6 +2,28 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [SemVer](https://semver.org/).
 
+## [0.6.0] - 2026-12-27
+
+Updates from inside the app, and an Android app that installs with fewer warnings.
+
+### Added
+
+- Parapar looks for a new version once a day and shows it on every page. **Update now** downloads it, checks it and restarts Parapar. Nothing is installed without that click. The settings for this are at the top of What's new.
+- The Phone page has a button that opens the download page.
+
+### Changed
+
+- The Android app comes as two files. `Parapar-Android.apk` shows the phone on the PC and controls the PC. It no longer contains the accessibility permission, for which Google Play Protect blocks downloaded apps in many countries.
+- `Parapar-Android-Control.apk` is the same app, and the PC can also control the phone. It needs that permission. Each file installs over the other, and the phone stays connected to your PCs.
+- The Android app says that “Show on PC” works without any security setting, and lists the steps for Android's “Restricted setting” message.
+
+### Details
+
+- The computers and phones on 0.5 and 0.6 can connect to each other.
+- To look for a new version, Parapar asks api.github.com. It sends no names, settings or identifiers.
+- The first update has to be downloaded by hand, because 0.5.1 and older cannot update themselves.
+- The update was tested in Wine with a test server, not on real Windows and not with GitHub yet. The Android app was tested in an Android 14 emulator.
+
 ## [0.5.1] - 2026-12-27
 
 Less delay for the pointer and for pictures.

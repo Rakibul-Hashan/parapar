@@ -8,6 +8,7 @@ mod pages;
 mod shapes;
 mod theme;
 mod tray;
+mod updates;
 mod widgets;
 
 use anyhow::{anyhow, Context as _, Result};
@@ -179,6 +180,7 @@ struct App {
     driver_change: Option<mpsc::Receiver<Result<()>>>,
     /// The additional monitors of Windows, and when they were looked up.
     extra: Option<(Instant, ExtraMonitors)>,
+    updates: updates::Updates,
     error: Option<String>,
 }
 
@@ -188,6 +190,7 @@ impl App {
         let logo = image::load_from_memory(ICON)?.resize(96, 96, image::imageops::FilterType::Lanczos3).into_rgba8();
         let logo = ColorImage::from_rgba_unmultiplied([96, 96], &logo);
         Ok(Self {
+            updates: updates::Updates::start(context, engine.clone()),
             engine,
             window,
             logo: context.load_texture("logo", logo, TextureOptions::LINEAR),
@@ -258,6 +261,7 @@ impl App {
         for (_, name, _) in snapshot.phones.iter().filter(|(.., purpose)| *purpose == PhoneUse::Controls) {
             widgets::banner(ui, &format!("{name} is controlling this computer"), palette.good, palette);
         }
+        self.update_banner(ui, palette);
         if let Some((sending, name, progress)) = &snapshot.transfer {
             widgets::transfer(ui, *sending, name, *progress, palette);
         }
@@ -287,6 +291,7 @@ impl eframe::App for App {
             }
         }
         self.finish_driver_change();
+        self.finish_update();
         let snapshot = self.engine.snapshot();
         let palette = Palette::current(ui, self.grain.id());
         shapes::background(ui.painter(), ui.max_rect(), &palette);

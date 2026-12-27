@@ -18,8 +18,11 @@
 
     <string name="control">Let the PC control this phone</string>
     <string name="control_on">On. Clicks and typing in the PC window work here while the screen is shown.</string>
-    <string name="control_off">Off. The PC can show this screen, but not touch it. Turn on “Parapar control” in the accessibility settings.</string>
-    <string name="control_restricted">If Android says “Restricted setting”: open the app info, tap the three dots at the top, choose “Allow restricted settings”, and try again.</string>
+    <string name="control_off">Off. “Show on PC” works without it. Turn on “Parapar control” in the accessibility settings only if you want to click and type on this phone from the PC.</string>
+    <string name="control_restricted">If Android says “Restricted setting”:\n1. Close that message and come back here.\n2. Tap “App info”, then the three dots at the top, then “Allow restricted settings”.\n3. Tap “Turn on” again.\nThe three dots appear only after Android has shown that message once.</string>
+    <string name="control_missing">This version shows the phone on the PC, and controls the PC. To control the phone from the PC, install Parapar-Android-Control.apk from the download page over this one. Your PCs stay connected. Google Play Protect may refuse to install it, because it needs the accessibility permission.</string>
+    <string name="download_page">Open the download page</string>
+    <string name="no_browser">No browser was found. Open this address: %1$s</string>
     <string name="turn_on">Turn on</string>
     <string name="settings">Settings</string>
     <string name="app_info">App info</string>
@@ -35,7 +38,7 @@
     <string name="unreachable">%1$s cannot be reached. Check that Parapar is open there and that both use the same network.</string>
     <string name="bad_address">This is not an IP address.</string>
     <string name="ended">The connection to %1$s ended.</string>
-    <string name="consent_needed">Android has to allow the screen to be shown.</string>
+    <string name="consent_needed">Nothing is shown yet. Tap “Show on PC” again and choose “Start” when Android asks about your screen. Android asks this every time.</string>
     <string name="screen_stopped">Android stopped sharing the screen, for example because it was locked.</string>
 
     <string name="channel">Screen sharing</string>

@@ -36,18 +36,38 @@ It runs outside the Windows kernel. Its additional monitors are disconnected whi
 If the screen stays black after an update of the graphics driver, start Windows in safe mode and remove
 "Virtual Display Driver" in Device Manager; this is a known problem of that project.
 
+## Updates
+
+Parapar asks GitHub once a day whether there is a newer release, and shows it in the window. **Update now** downloads
+`Parapar-Windows.zip`, compares it with the SHA-256 digest that GitHub reports, replaces `parapar.exe` and restarts.
+Turn the question off under **What's new**. If the folder of `parapar.exe` cannot be changed, move it to one that can,
+such as Documents.
+
 ## Android phones
 
 The Android app shows the phone on the PC, or the PC on the phone. It needs Android 10 or newer.
 
-1. Copy `parapar.apk` to the phone and open it. Android asks whether to allow apps from this source.
+There are two files of the same app. Each installs over the other, and the phone stays connected.
+
+| File | Phone on the PC | PC on the phone | PC controls the phone |
+| --- | --- | --- | --- |
+| `Parapar-Android.apk` | Yes | Yes | No |
+| `Parapar-Android-Control.apk` | Yes | Yes | Yes, needs the accessibility permission |
+
+Google Play Protect [blocks downloaded apps](https://developers.google.com/android/play-protect/warning-dev-guidance)
+that contain the accessibility permission in many countries, so start with the first file.
+
+1. Download the file on the phone and open it. Android asks whether to allow apps from this source.
 2. Open Parapar on the PC and on the phone, both in the same network.
 3. On the phone, tap the PC and type the PIN that the PC shows.
 4. Tap **Show on PC** or **Control PC**.
 
-To control the phone from the PC, turn on **Parapar control** once: tap **Turn on** in the app, then choose it in
-the accessibility settings. If Android says "Restricted setting", tap **App info**, then the three dots at the
-top, then **Allow restricted settings**, and try again.
+Android asks before every screen share. That is normal: choose **Start**.
+
+To control the phone from the PC, install `Parapar-Android-Control.apk` and turn on **Parapar control** once: tap
+**Turn on** in the app, then choose it in the accessibility settings. If Android says "Restricted setting", close the
+message, tap **App info** in Parapar, then the three dots at the top, then **Allow restricted settings**, and try
+again. The three dots appear only after the message was shown once.
 
 | In the phone's window | On the phone |
 | --- | --- |
@@ -63,9 +83,12 @@ While that page is open, Parapar sends mDNS, NetBIOS and SSDP questions to the l
 30 seconds. It opens no connections to the devices and sends nothing outside the network. Turn it off with
 **Find all devices**.
 
-## Known limits in 0.5
+## Known limits in 0.6
 
 - The Android app was tested in an Android 14 emulator, not on a real phone yet.
+- Updating from inside the app was tested in Wine with a test server only. Updates are not signed; they are as
+  trustworthy as the GitHub repository they come from.
+- Android 17 with Advanced Protection turned on does not allow Parapar control at all.
 - Macs, Linux computers and iPhones are listed but cannot connect.
 - Extend is not tested on real Windows yet; everything else was tested between two Wine desktops.
 - The PC app runs on Windows only.
@@ -98,6 +121,7 @@ While that page is open, Parapar sends mDNS, NetBIOS and SSDP questions to the l
 | `src/video.rs`, `src/stage.rs` | Compressing the changes of a picture, and drawing it |
 | `android/core/` | The connection and the picture format in Java, without Android |
 | `android/app/` | The Android app |
+| `src/update.rs` | Finding, checking and installing a new version |
 | `src/clipboard.rs` | Detecting, sending and receiving clipboard content |
 | `src/platform/` | Operating system interface, with the Windows implementation |
 | `src/ui/` | Window and notification icon |
@@ -111,7 +135,7 @@ cargo test                                               # any OS
 cargo build --release                                    # on Windows
 cargo build --release --target x86_64-pc-windows-gnu     # on Linux, needs mingw-w64
 android/check.sh                                         # the Java code against the real engine
-android/build.sh                                         # parapar.apk, on Debian or Ubuntu
+android/build.sh                                         # both Android apps, on Debian or Ubuntu
 ```
 
 ## Origin

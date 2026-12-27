@@ -13,4 +13,5 @@ pub mod router;
 pub mod scan;
 pub mod settings;
 pub mod stage;
+pub mod update;
 pub mod video;
