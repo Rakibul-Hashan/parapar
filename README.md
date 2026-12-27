@@ -157,7 +157,7 @@ android/build.sh                                         # both Android apps, on
 ## Website
 
 The download page is in `website/`, with its own README. Vercel publishes it after every push
-to `main`, with the settings in `vercel.json`.
+to `main`, with the settings in `website/vercel.json`.
 
 ## Origin
 

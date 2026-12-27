@@ -1,8 +1,0 @@
-{
-  "$schema": "https://openapi.vercel.sh/vercel.json",
-  "framework": null,
-  "installCommand": "npm ci --prefix website",
-  "buildCommand": "npm run build --prefix website",
-  "outputDirectory": "website/out",
-  "trailingSlash": true
-}
