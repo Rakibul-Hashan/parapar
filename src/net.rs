@@ -4,6 +4,7 @@
 //! key: a computer that was never paired cannot connect, read traffic or inject
 //! input, and each session has fresh keys (forward secrecy).
 use crate::layout::NodeId;
+use crate::platform::prioritise_thread;
 use crate::protocol::Message;
 use crate::scan::DeviceKind;
 use crate::settings::GroupKey;
@@ -55,12 +56,12 @@ struct Sender {
 
 /// Authenticates the connection and starts its writer thread.
 pub fn secure(stream: TcpStream, key: &[u8; 32], role: Handshake) -> Result<(Receiver, Outbox)> {
-    secure_with(stream, key, role, SEND_BUFFER)
+    secure_with(stream, key, role, SEND_BUFFER, true)
 }
 
 /// The same for a connection that carries pictures.
 pub fn secure_screen(stream: TcpStream, key: &[u8; 32], role: Handshake) -> Result<(Receiver, Outbox)> {
-    secure_with(stream, key, role, SCREEN_SEND_BUFFER)
+    secure_with(stream, key, role, SCREEN_SEND_BUFFER, false)
 }
 
 fn secure_with(
@@ -68,6 +69,7 @@ fn secure_with(
     key: &[u8; 32],
     role: Handshake,
     send_buffer: usize,
+    is_urgent: bool,
 ) -> Result<(Receiver, Outbox)> {
     stream.set_nodelay(true)?;
     socket2::SockRef::from(&stream).set_send_buffer_size(send_buffer)?;
@@ -95,7 +97,7 @@ fn secure_with(
     stream.set_read_timeout(Some(LINK_TIMEOUT))?;
     let noise = Arc::new(state.into_stateless_transport_mode()?);
     let sender = Sender { stream: stream.try_clone()?, noise: noise.clone(), nonce: 0 };
-    let outbox = Outbox::start(sender);
+    let outbox = Outbox::start(sender, is_urgent);
     Ok((Receiver { stream, noise, nonce: 0 }, outbox))
 }
 
@@ -163,10 +165,13 @@ struct Queue {
 }
 
 impl Outbox {
-    fn start(mut sender: Sender) -> Self {
+    fn start(mut sender: Sender, is_urgent: bool) -> Self {
         let outbox = Self { shared: Arc::default() };
         let queue = outbox.clone();
         std::thread::spawn(move || {
+            if is_urgent {
+                prioritise_thread();
+            }
             while let Some(message) = queue.next() {
                 if sender.send(&message).is_err() {
                     break;

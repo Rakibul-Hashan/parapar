@@ -2,11 +2,13 @@
 //! is drawn to fit its own screen.
 use crate::geometry::{Point, Rect};
 use crate::protocol::PointerShape;
-use crate::video::Picture;
+use crate::video::{threads, Picture};
 
 const PIXEL: usize = 4;
 /// Fractions of a pixel are counted in steps of 1/256.
 const ONE: i64 = 256;
+/// Starting threads costs more than it saves for fewer pixels.
+const WORTH_THREADS: i32 = 300_000;
 
 /// Whoever changes it calls `Viewer::refresh` after.
 #[derive(Default)]
@@ -70,8 +72,28 @@ impl Stage {
             }
         }
         let (Some(placement), Some(inner)) = (placement, inner) else { return };
-        for y in inner.top..inner.bottom {
-            self.draw_line(&placement, &mut target[line(y, inner.left, inner.right)], inner.left, y);
+        let columns: Vec<Mix> = if placement.is_exact() {
+            Vec::new()
+        } else {
+            let (size, source) = (placement.area.width(), placement.source.0);
+            (inner.left..inner.right).map(|x| nearest(x - placement.area.left, size, source)).collect()
+        };
+        let lines = &mut target[inner.top as usize * stride..inner.bottom as usize * stride];
+        let draw = |lines: &mut [u8], top: i32| {
+            let part = line(0, inner.left, inner.right);
+            for (row, y) in lines.chunks_exact_mut(stride).zip(top..) {
+                self.draw_line(&placement, &columns, &mut row[part.clone()], inner.left, y);
+            }
+        };
+        if placement.is_exact() || inner.width() * inner.height() < WORTH_THREADS {
+            draw(lines, inner.top);
+        } else {
+            let share = (inner.height() as usize).div_ceil(threads());
+            std::thread::scope(|scope| {
+                for (lines, top) in lines.chunks_mut(share * stride).zip((inner.top..).step_by(share)) {
+                    scope.spawn(move || draw(lines, top));
+                }
+            });
         }
         let covered = self.pointer_area().and_then(|pointer| intersect(placement.in_window(pointer), inner));
         if let Some(covered) = covered {
@@ -81,7 +103,7 @@ impl Stage {
         }
     }
 
-    fn draw_line(&self, placement: &Placement, target: &mut [u8], left: i32, y: i32) {
+    fn draw_line(&self, placement: &Placement, columns: &[Mix], target: &mut [u8], left: i32, y: i32) {
         let stride = self.picture.width as usize * PIXEL;
         let row = |y: usize| &self.picture.pixels[y * stride..(y + 1) * stride];
         if placement.is_exact() {
@@ -91,17 +113,13 @@ impl Stage {
         }
         // Each pixel mixes the four nearest ones. Which ones depends only on its
         // position, so parts that are drawn separately fit together.
-        let (y0, y1, down) = nearest(y - placement.area.top, placement.area.height(), placement.source.1);
-        let (upper, lower) = (row(y0), row(y1));
-        for (pixel, x) in target.as_chunks_mut::<PIXEL>().0.iter_mut().zip(left - placement.area.left..) {
-            let (x0, x1, across) = nearest(x, placement.area.width(), placement.source.0);
-            for (channel, value) in pixel.iter_mut().enumerate().take(3) {
-                let mix = |row: &[u8]| {
-                    let (a, b) = (u32::from(row[x0 * PIXEL + channel]), u32::from(row[x1 * PIXEL + channel]));
-                    a * (256 - across) + b * across
-                };
-                *value = ((mix(upper) * (256 - down) + mix(lower) * down) >> 16) as u8;
-            }
+        let Mix { first, second, share: down } = nearest(y - placement.area.top, placement.area.height(), placement.source.1);
+        let (upper, lower) = (row(first), row(second));
+        let (upper, lower) = (upper.as_chunks::<PIXEL>().0, lower.as_chunks::<PIXEL>().0);
+        for (pixel, column) in target.as_chunks_mut::<PIXEL>().0.iter_mut().zip(columns) {
+            let above = mix(spread(upper[column.first]), spread(upper[column.second]), column.share);
+            let below = mix(spread(lower[column.first]), spread(lower[column.second]), column.share);
+            *pixel = join(mix(above, below, down));
         }
     }
 
@@ -129,11 +147,36 @@ impl Stage {
 
 /// The two source pixels around the centre of a target pixel, and how much of
 /// the second one is mixed in, out of 256.
-fn nearest(at: i32, size: i32, source: i64) -> (usize, usize, u32) {
+struct Mix {
+    first: usize,
+    second: usize,
+    share: u32,
+}
+
+/// Puts the four bytes of a pixel into a number with room between them, so that
+/// all of them are calculated at once.
+fn spread(pixel: [u8; PIXEL]) -> u64 {
+    let value = u64::from(u32::from_le_bytes(pixel));
+    let value = (value | value << 16) & 0x0000_FFFF_0000_FFFF;
+    (value | value << 8) & 0x00FF_00FF_00FF_00FF
+}
+
+fn join(value: u64) -> [u8; PIXEL] {
+    let value = (value | value >> 8) & 0x0000_FFFF_0000_FFFF;
+    ((value | value >> 16) as u32).to_le_bytes()
+}
+
+/// `share` is out of 256. No part can become larger than 255 * 256.
+fn mix(a: u64, b: u64, share: u32) -> u64 {
+    let share = u64::from(share);
+    (a * (ONE as u64 - share) + b * share) >> 8 & 0x00FF_00FF_00FF_00FF
+}
+
+fn nearest(at: i32, size: i32, source: i64) -> Mix {
     let center = (2 * i64::from(at) + 1) * source * ONE / (2 * i64::from(size)) - ONE / 2;
     let center = center.clamp(0, (source - 1) * ONE);
     let first = center / ONE;
-    (first as usize, (first + 1).min(source - 1) as usize, (center % ONE) as u32)
+    Mix { first: first as usize, second: (first + 1).min(source - 1) as usize, share: (center % ONE) as u32 }
 }
 
 /// How a picture is fitted into a window.

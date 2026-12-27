@@ -51,7 +51,9 @@ impl Gradient {
         let (mut sum, mut total) = ([0.0; 3], 0.0);
         for (cx, cy, color) in self.0 {
             let distance = (x - cx).powi(2) + (y - cy).powi(2);
-            let weight = (distance + 0.06).powf(-1.5);
+            let near = distance + 0.06;
+            // The same as `near.powf(-1.5)`, but much faster.
+            let weight = 1.0 / (near * near.sqrt());
             for (i, channel) in sum.iter_mut().enumerate() {
                 *channel += weight * (color >> (16 - 8 * i) & 0xFF) as f32;
             }

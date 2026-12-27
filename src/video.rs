@@ -52,9 +52,14 @@ fn bytes(width: usize, height: usize) -> usize {
     width * height * PIXEL
 }
 
+/// How many threads to use for work on pictures.
+pub fn threads() -> usize {
+    std::thread::available_parallelism().map_or(1, usize::from).clamp(1, 6)
+}
+
 /// Runs `work` for every item on a few threads and keeps the order.
 fn in_parallel<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
-    let threads = std::thread::available_parallelism().map_or(1, usize::from).clamp(1, 6).min(items.len());
+    let threads = threads().min(items.len());
     if threads <= 1 {
         return items.iter().map(work).collect();
     }

@@ -70,6 +70,8 @@ impl WindowsPlatform {
             bail!("input capture is already running");
         }
         unsafe {
+            // Windows holds the pointer back until the hook has answered.
+            prioritise_thread();
             HOOK_THREAD.store(GetCurrentThreadId(), Ordering::SeqCst);
             let module = GetModuleHandleW(null());
             let cover = create_cover(module)?;
@@ -285,12 +287,15 @@ impl Platform for WindowsPlatform {
     }
 
     fn move_to(&self, point: Point) {
-        // Positions are relative to all monitors together.
-        let monitors: Vec<Rect> = monitors().into_iter().map(|(area, _)| area).collect();
-        if monitors.is_empty() {
+        // Positions are relative to all monitors together. This runs for every
+        // movement, so it does not ask for each monitor.
+        let metric = |index| unsafe { GetSystemMetrics(index) };
+        let (left, top) = (metric(SM_XVIRTUALSCREEN), metric(SM_YVIRTUALSCREEN));
+        let (right, bottom) = (left + metric(SM_CXVIRTUALSCREEN), top + metric(SM_CYVIRTUALSCREEN));
+        let bounds = Rect { left, top, right, bottom };
+        if !bounds.is_valid() {
             return;
         }
-        let bounds = Screen { monitors }.bounds();
         let (dx, dy) = bounds.normalise(bounds.clamp(point));
         send_mouse(dx, dy, 0, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK);
     }
@@ -583,6 +588,10 @@ fn send_mouse(dx: i32, dy: i32, data: i32, flags: MOUSE_EVENT_FLAGS) {
     });
 }
 
+pub fn prioritise_thread() {
+    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
+}
+
 fn send(input: INPUT) {
     // Fails only when Windows blocks it, for example in front of an elevated window.
     unsafe { SendInput(1, &input, std::mem::size_of::<INPUT>() as i32) };
@@ -753,6 +762,12 @@ impl MainWindow {
 
     pub fn hide(self) {
         unsafe { ShowWindowAsync(self.0 as HWND, SW_HIDE) };
+    }
+
+    /// False while it is hidden or minimised.
+    pub fn is_shown(self) -> bool {
+        let window = self.0 as HWND;
+        unsafe { IsWindowVisible(window) != 0 && IsIconic(window) == 0 }
     }
 
     /// A cloaked window counts as visible but is not drawn on the screen.

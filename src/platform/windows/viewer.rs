@@ -261,27 +261,52 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
     0
 }
 
+/// The parts of the window that `BeginPaint` asks for. The area that contains
+/// them all can be much larger, for example when the pointer and the text far
+/// away from it change together.
+///
+/// Reading them before `BeginPaint` would miss what changes in between.
+pub unsafe fn parts_to_paint(window: HWND, paint: &PAINTSTRUCT) -> Vec<Rect> {
+    let region = CreateRectRgn(0, 0, 0, 0);
+    if GetRandomRgn(paint.hdc, region, SYSRGN as i32) == 1 {
+        // It is in the coordinates of the screen.
+        let mut corner = POINT { x: 0, y: 0 };
+        ScreenToClient(window, &mut corner);
+        OffsetRgn(region, corner.x, corner.y);
+    }
+    let size = GetRegionData(region, 0, null_mut()) as usize;
+    // Rectangles hold 32-bit numbers, so the memory has to fit those.
+    let mut data = vec![0u32; size.div_ceil(4)];
+    let is_read = size > 0 && GetRegionData(region, size as u32, data.as_mut_ptr().cast()) != 0;
+    DeleteObject(region);
+    if !is_read {
+        return vec![from_rect(&paint.rcPaint)];
+    }
+    // SAFETY: the header is followed by this number of rectangles.
+    let header = &*data.as_ptr().cast::<RGNDATAHEADER>();
+    let first = data.as_ptr().cast::<u8>().add(header.dwSize as usize).cast::<RECT>();
+    std::slice::from_raw_parts(first, header.nCount as usize).iter().map(from_rect).collect()
+}
+
 unsafe fn paint(window: HWND, view: &View) {
     let mut client: RECT = std::mem::zeroed();
     GetClientRect(window, &mut client);
     let mut paint: PAINTSTRUCT = std::mem::zeroed();
     let context = BeginPaint(window, &mut paint);
+    let mut parts = parts_to_paint(window, &paint);
     let mut buffer = view.buffer.borrow_mut();
     if buffer.as_ref().is_none_or(|b| (b.width, b.height) != (client.right, client.bottom)) {
         *buffer = Buffer::new(client.right, client.bottom).ok();
     }
     if let Some(buffer) = buffer.as_mut() {
         let hint = view.hint_until.get().map(|_| hint_area(window));
-        let mut area = from_rect(&paint.rcPaint);
-        if let Some(hint) = hint.map(|hint| from_rect(&hint)).filter(|hint| hint.overlaps(&area)) {
-            // Its text is smoothed into what is below, so both are drawn anew.
-            area.left = area.left.min(hint.left);
-            area.top = area.top.min(hint.top);
-            area.right = area.right.max(hint.right);
-            area.bottom = area.bottom.max(hint.bottom);
-        }
+        // Its text is smoothed into what is below, so both are drawn anew.
+        parts.extend(hint.as_ref().map(from_rect));
         let (width, height) = (buffer.width, buffer.height);
-        view.stage.lock().unwrap().draw(buffer.pixels_mut(), width, height, area);
+        let stage = view.stage.lock().unwrap();
+        let pixels = buffer.pixels_mut();
+        parts.iter().for_each(|part| stage.draw(pixels, width, height, *part));
+        drop(stage);
         if let Some(hint) = hint {
             draw_hint(buffer.context, hint, GetDpiForWindow(window).max(96) as i32);
         }

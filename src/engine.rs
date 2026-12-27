@@ -5,7 +5,7 @@ use crate::geometry::{Point, Screen};
 use crate::layout::{Layout, NodeId, Placement};
 use crate::net::{self, Announcement, Discovery, Handshake, Outbox, Receiver};
 use crate::pairing::{self, printable, Introduction, Joined, Offer};
-use crate::platform::{ExtraMonitors, InputEvent, Platform, PointerCommand, Projection, WindowEvent};
+use crate::platform::{prioritise_thread, ExtraMonitors, InputEvent, Platform, PointerCommand, Projection, WindowEvent};
 use crate::projector;
 use crate::protocol::{Button, Key, Message, SCREEN_VERSION, VERSION};
 use crate::router::{Action, Outcome, Router};
@@ -13,7 +13,7 @@ use crate::scan::{self, DeviceKind, Found};
 use crate::settings::{random, GroupKey, Settings};
 use crate::stage::Stage;
 use anyhow::{bail, ensure, Context, Result};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -24,6 +24,8 @@ use std::time::{Duration, Instant};
 const MAX_CONNECTIONS: usize = 32;
 const TICK: Duration = Duration::from_millis(250);
 const PING_INTERVAL: Duration = Duration::from_secs(1);
+/// Answer times that are kept, about a minute.
+const ANSWERS: usize = 60;
 const ANNOUNCE_INTERVAL: Duration = Duration::from_secs(2);
 const DIRECT_INTERVAL: Duration = Duration::from_secs(5);
 /// A computer that has been silent for this long is no longer nearby.
@@ -138,6 +140,8 @@ struct Link {
     initiator: NodeId,
     serial: u64,
     latency: Option<Duration>,
+    /// The latest answer times, not smoothed.
+    answers: VecDeque<Duration>,
     /// The address in use, and the one the other computer accepts connections
     /// on. They differ when it was the one that connected.
     remote: SocketAddr,
@@ -173,6 +177,8 @@ pub struct Computer {
     pub online: bool,
     pub controlled: bool,
     pub latency: Option<Duration>,
+    /// The longest answer time of the last minute.
+    pub slowest: Option<Duration>,
     pub address: Option<String>,
     /// How this computer uses it as a monitor, and whether it shows yet.
     pub projection: Option<(Projection, bool)>,
@@ -512,6 +518,7 @@ impl Engine {
                     online: state.router.is_online(placement.id),
                     controlled: placement.id == active,
                     latency: link.and_then(|link| link.latency),
+                    slowest: link.and_then(|link| link.answers.iter().max().copied()),
                     address: link.map(|link| link.remote.ip().to_string()),
                     projection: state.projections.get(&placement.id).map(|p| (p.projection, p.is_shown)),
                 }
@@ -670,13 +677,20 @@ impl Engine {
     fn find_devices(self: &Arc<Self>) {
         let mut state = self.lock();
         let is_wanted = state.settings.find_devices;
+        // The search sends hundreds of packets, which can make the pointer and
+        // pictures stutter on Wi-Fi.
+        let is_in_use = state.router.controlling().is_some()
+            || state.controlled_by.is_some()
+            || state.showing.is_some()
+            || !state.projections.is_empty()
+            || !state.phones.is_empty();
         let scan = &mut state.scan;
         if !is_wanted {
             scan.found.clear();
         }
         let is_watched = scan.watched.is_some_and(|at| at.elapsed() < WATCH_TIMEOUT);
         let is_due = scan.started.is_none_or(|at| at.elapsed() >= SCAN_INTERVAL);
-        if !is_wanted || !is_watched || !is_due || scan.running {
+        if !is_wanted || is_in_use || !is_watched || !is_due || scan.running {
             return;
         }
         scan.started = Some(Instant::now());
@@ -882,7 +896,7 @@ impl Engine {
         }
         let serial = u64::from_le_bytes(random());
         let listening = SocketAddr::new(remote.ip(), port);
-        let link = Link { outbox: outbox.clone(), initiator, serial, latency: None, remote, listening };
+        let link = Link { outbox: outbox.clone(), initiator, serial, latency: None, answers: VecDeque::new(), remote, listening };
         state.links.insert(id, link);
         state.router.set_online(id, true);
         self.adopt_layout(&mut state, layout);
@@ -938,6 +952,7 @@ impl Engine {
         let (clipboard, incoming) = mpsc::channel();
         let engine = self.clone();
         std::thread::spawn(move || engine.receive_clipboard(id, incoming));
+        prioritise_thread();
         loop {
             match receiver.receive()? {
                 Message::Enter(point) => {
@@ -968,6 +983,10 @@ impl Engine {
                     let latency = Duration::from_micros(self.clock().saturating_sub(sent));
                     if let Some(link) = self.lock().links.get_mut(&id) {
                         // Smoothed, so the number on screen does not flicker.
+                        link.answers.push_back(latency);
+                        if link.answers.len() > ANSWERS {
+                            link.answers.pop_front();
+                        }
                         link.latency = Some(link.latency.map_or(latency, |old| (old * 3 + latency) / 4));
                     }
                 }

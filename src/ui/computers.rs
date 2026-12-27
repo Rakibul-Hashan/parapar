@@ -9,6 +9,7 @@ use eframe::egui::{
 use parapar::engine::{Computer, Snapshot};
 use parapar::geometry::{Point, Rect as Pixels};
 use parapar::layout::{self, NodeId};
+use std::time::Duration;
 
 /// Space for the row under the screens.
 const FOOTER: f32 = 58.0;
@@ -54,7 +55,9 @@ impl View {
 
 impl App {
     pub fn computers_page(&mut self, ui: &mut Ui, snapshot: &Snapshot, palette: &Palette) {
-        self.engine.watch_devices();
+        if self.window.is_shown() {
+            self.engine.watch_devices();
+        }
         let visible = ui.available_height();
         widgets::scroll(ui, "computers", |ui| {
             let subtitle = "Drag the screens to match your desk. The pointer crosses where they touch.";
@@ -207,7 +210,9 @@ fn status(computer: &Computer) -> String {
     }
     let mut parts = vec!["Connected".to_owned()];
     parts.extend(computer.address.clone());
-    parts.extend(computer.latency.map(|latency| format!("{:.1} ms", latency.as_secs_f64() * 1000.0)));
+    let milliseconds = |time: Duration| format!("{:.1} ms", time.as_secs_f64() * 1000.0);
+    parts.extend(computer.latency.map(milliseconds));
+    parts.extend(computer.slowest.map(|time| format!("slowest {}", milliseconds(time))));
     parts.join(" · ")
 }
 

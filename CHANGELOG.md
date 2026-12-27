@@ -2,6 +2,26 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [SemVer](https://semver.org/).
 
+## [0.5.1] - 2026-12-27
+
+Less delay for the pointer and for pictures.
+
+### Fixed
+
+- The search for devices no longer runs while the window is hidden or minimised, or while computers control each other or share a screen. It sent hundreds of packets every 30 seconds, also in the background, since 0.3.0.
+- The pointer goes before other work of the computer. Drawing the Parapar window could hold it up.
+- Pictures that are shown larger or smaller than the original are drawn about three times faster. This concerns the phone window, and Duplicate between screens of different sizes.
+- When two small parts of a picture change, only those are drawn again, not everything between them.
+
+### Added
+
+- The Computers page shows the slowest answer of the last minute next to the usual delay. A high number points to the network.
+
+### Details
+
+- Update every PC. The Android app is the same as in 0.5.0 and does not need an update.
+- Measured between two simulated desktops (Wine), not on real PCs or real Wi-Fi.
+
 ## [0.5.0] - 2026-12-27
 
 Android phones: see and control the phone on the PC, and the PC on the phone.

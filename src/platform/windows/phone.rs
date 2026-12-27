@@ -1,5 +1,5 @@
 //! The window that shows a phone and controls it.
-use super::viewer::{to_rect, Buffer};
+use super::viewer::{parts_to_paint, to_rect, Buffer};
 use super::*;
 use crate::protocol::PhoneButton;
 use std::cell::{Cell, RefCell};
@@ -304,6 +304,7 @@ unsafe fn paint(window: HWND, view: &View) {
     GetClientRect(window, &mut client);
     let mut paint: PAINTSTRUCT = std::mem::zeroed();
     let context = BeginPaint(window, &mut paint);
+    let parts = parts_to_paint(window, &paint);
     let mut buffer = view.buffer.borrow_mut();
     if buffer.as_ref().is_none_or(|b| (b.width, b.height) != (client.right, client.bottom)) {
         *buffer = Buffer::new(client.right, client.bottom).ok();
@@ -311,7 +312,10 @@ unsafe fn paint(window: HWND, view: &View) {
     if let Some(buffer) = buffer.as_mut() {
         let part = from_rect(&paint.rcPaint);
         let picture = picture_area(window);
-        view.stage.lock().unwrap().draw(buffer.pixels_mut(), picture.right, picture.bottom, part);
+        let stage = view.stage.lock().unwrap();
+        let pixels = buffer.pixels_mut();
+        parts.iter().for_each(|part| stage.draw(pixels, picture.right, picture.bottom, *part));
+        drop(stage);
         if part.bottom > picture.bottom {
             draw_bar(window, buffer.context);
         }

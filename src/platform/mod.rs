@@ -77,6 +77,14 @@ pub trait Viewer {
     fn refresh(&self, areas: &[Rect]);
 }
 
+/// Lets the current thread go before others, so that the pointer stays smooth
+/// while programs, this one included, keep the processor busy. Only for threads
+/// that mostly wait.
+pub fn prioritise_thread() {
+    #[cfg(windows)]
+    windows::prioritise_thread();
+}
+
 pub trait Platform: Send + Sync {
     /// None while displays are switched off or being changed.
     fn screen(&self) -> Option<Screen>;

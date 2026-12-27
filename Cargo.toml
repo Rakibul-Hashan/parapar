@@ -1,6 +1,6 @@
 [package]
 name = "parapar"
-version = "0.5.0"
+version = "0.5.1"
 edition = "2021"
 description = "Share one mouse, keyboard and clipboard between PCs over an encrypted LAN link"
 publish = false

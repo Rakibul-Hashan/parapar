@@ -7,10 +7,11 @@ use parapar::engine::{Computer, Snapshot};
 use parapar::platform::windows::monitor;
 use parapar::platform::{ExtraMonitors, Projection};
 use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 impl App {
     pub fn extend_page(&mut self, ui: &mut Ui, snapshot: &Snapshot, palette: &Palette) {
-        let extra = self.engine.extra_monitors();
+        let extra = self.extra_monitors();
         if self.driver_change.is_some() || !matches!(extra, ExtraMonitors::Available(_)) {
             widgets::card(ui, palette, |ui| self.driver_row(ui, extra, palette));
         }
@@ -52,6 +53,18 @@ impl App {
                 });
             }
         });
+    }
+
+    /// Asking Windows takes too long to do it for every frame.
+    fn extra_monitors(&mut self) -> ExtraMonitors {
+        match self.extra {
+            Some((at, extra)) if at.elapsed() < Duration::from_secs(1) => extra,
+            _ => {
+                let extra = self.engine.extra_monitors();
+                self.extra = Some((Instant::now(), extra));
+                extra
+            }
+        }
     }
 
     fn driver_row(&mut self, ui: &mut Ui, extra: ExtraMonitors, palette: &Palette) {
@@ -133,6 +146,7 @@ impl App {
     pub fn finish_driver_change(&mut self) {
         let Some(result) = self.driver_change.as_ref().and_then(|receiver| receiver.try_recv().ok()) else { return };
         self.driver_change = None;
+        self.extra = None;
         self.error = result.err().map(|error| format!("Display driver: {error:#}"));
     }
 }

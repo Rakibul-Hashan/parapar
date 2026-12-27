@@ -16,7 +16,9 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use parapar::engine::{Engine, Pairing, PhoneUse, Snapshot};
 use parapar::platform::windows::{self as system, MainWindow, SingleInstance, WindowsPlatform};
 use parapar::settings::Settings;
+use parapar::platform::ExtraMonitors;
 use std::path::PathBuf;
+use std::time::Instant;
 use std::sync::{mpsc, Arc, OnceLock, Weak};
 use theme::{icon, Palette};
 
@@ -175,6 +177,8 @@ struct App {
     confirm_leave: bool,
     /// Set while the display driver is being installed or removed.
     driver_change: Option<mpsc::Receiver<Result<()>>>,
+    /// The additional monitors of Windows, and when they were looked up.
+    extra: Option<(Instant, ExtraMonitors)>,
     error: Option<String>,
 }
 
@@ -199,6 +203,7 @@ impl App {
             pin: String::new(),
             confirm_leave: false,
             driver_change: None,
+            extra: None,
             error: None,
         })
     }
