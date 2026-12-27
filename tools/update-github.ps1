@@ -148,11 +148,52 @@ function Save-Commit([string[]]$Identity, [string]$Message) {
     } finally { Remove-Item -LiteralPath $file -Force }
 }
 
+# Splits a change log into the text before the first version and one text for each version.
+function Split-Changelog([string]$Text) {
+    $parts = [regex]::Split($Text.TrimEnd(), '(?m)^(?=## \[)')
+    $versions = @{}
+    foreach ($part in $parts | Select-Object -Skip 1) { $versions[[regex]::Match($part, '^## \[([^\]]+)\]').Groups[1].Value] = $part.TrimEnd() }
+    [pscustomobject]@{ Intro = $parts[0]; Versions = $versions }
+}
+
+# Two sides that both made a new version always conflict in the version number and at the top of
+# the change log. This keeps the higher number and the notes of both. Returns whether that was all.
+function Resolve-VersionConflict([string[]]$Files) {
+    if (@($Files | Where-Object { $_ -notin 'Cargo.toml', 'Cargo.lock', 'CHANGELOG.md' }).Count -gt 0) { return $false }
+    foreach ($name in $Files) {
+        $path = Join-Path $Root $name
+        if ($name -eq 'CHANGELOG.md') {
+            $base, $ours, $theirs = 1..3 | ForEach-Object { Split-Changelog (Invoke-Git @('show', ":${_}:$name")) }
+            $all = $ours.Versions.Clone()
+            # The text on GitHub wins where it was changed there, because it may be published already.
+            foreach ($version in $theirs.Versions.Keys) {
+                if (-not $all.ContainsKey($version) -or $theirs.Versions[$version] -ne $base.Versions[$version]) { $all[$version] = $theirs.Versions[$version] }
+            }
+            $sorted = $all.Keys | Sort-Object { $parsed = $null; if ([version]::TryParse($_, [ref]$parsed)) { $parsed } else { [version]'9999.0' } } -Descending
+            Write-Utf8 $path ($ours.Intro + (@($sorted | ForEach-Object { $all[$_] }) -join "`n`n") + "`n")
+        } else {
+            $text = [regex]::Replace((Read-Utf8 $path), '<{7}[^\n]*\nversion = "([\d.]+)"\r?\n={7}\r?\nversion = "([\d.]+)"\r?\n>{7}[^\n]*\n', {
+                    param($match)
+                    $highest = $match.Groups[1..2].Value | Sort-Object { [version]$_ } | Select-Object -Last 1
+                    "version = `"$highest`"`n"
+                })
+            if ($text -match '(?m)^<{7} ') { return $false }
+            Write-Utf8 $path $text
+        }
+        Invoke-Git @('add', '--', $name) | Out-Null
+    }
+    $true
+}
+
 function Merge-GitHub([string[]]$Identity) {
     Invoke-Git @('fetch', '--quiet', '--tags', 'origin', $Branch) | Out-Null
     $merge = Invoke-GitCaptured ($Identity + @('merge', '--no-edit', '--quiet', "origin/$Branch"))
     if ($merge.Code -eq 0) { return }
     $files = (Invoke-GitCaptured @('diff', '--name-only', '--diff-filter=U')).Out
+    if ($files -and (Resolve-VersionConflict @($files -split "`n"))) {
+        Invoke-Git ($Identity + @('commit', '--quiet', '--no-edit')) | Out-Null
+        return
+    }
     Invoke-GitCaptured @('merge', '--abort') | Out-Null
     throw "GitHub has changes in the same lines as this folder, so nothing was uploaded. Your changes are still here. Ask Claude to combine these files:`n$files`n$($merge.Err)"
 }
