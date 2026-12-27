@@ -65,7 +65,7 @@ While that page is open, Parapar sends mDNS, NetBIOS and SSDP questions to the l
 
 ## Known limits in 0.5
 
-- The Android app is not tested on a real phone yet.
+- The Android app was tested in an Android 14 emulator, not on a real phone yet.
 - Macs, Linux computers and iPhones are listed but cannot connect.
 - Extend is not tested on real Windows yet; everything else was tested between two Wine desktops.
 - The PC app runs on Windows only.

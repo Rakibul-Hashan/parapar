@@ -22,7 +22,7 @@ Android phones: see and control the phone on the PC, and the PC on the phone.
 
 ### Limits
 
-- The Android app has not been tried on a real phone yet.
+- The Android app was tested in an Android 14 emulator with the PC app running in Wine, not on a real phone or real Windows yet.
 - No sound. Apps that protect their content, such as banking and video apps, stay black.
 - Before Android 13, typing into password fields does not work.
 
