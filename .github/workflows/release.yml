@@ -31,9 +31,21 @@ jobs:
           echo "VERSION=$version" >> "$GITHUB_ENV"
           if gh release view "v$version" > /dev/null 2>&1; then
             echo "::notice::Version $version is already published. Nothing to build."
+            echo "published=yes" >> "$GITHUB_OUTPUT"
           else
             echo "build=yes" >> "$GITHUB_OUTPUT"
           fi
+
+      # For a version that was published before its signed Android apps were in the repository.
+      - name: Add missing Android apps
+        if: steps.version.outputs.published
+        run: |
+          [ -d "android/signed/$VERSION" ] || exit 0
+          gh release view "v$VERSION" --json assets --jq '.assets[].name' > "$RUNNER_TEMP/assets"
+          if grep -qx Parapar-Android.apk "$RUNNER_TEMP/assets"; then exit 0; fi
+          gh release download "v$VERSION" --pattern SHA256SUMS.txt --dir "$RUNNER_TEMP"
+          (cd "android/signed/$VERSION" && sha256sum -- *.apk) >> "$RUNNER_TEMP/SHA256SUMS.txt"
+          gh release upload "v$VERSION" "android/signed/$VERSION"/*.apk "$RUNNER_TEMP/SHA256SUMS.txt" --clobber
 
       - name: Install the build tools
         if: steps.version.outputs.build
