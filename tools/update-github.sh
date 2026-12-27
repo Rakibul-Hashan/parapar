@@ -1,14 +1,15 @@
 #!/bin/bash
 # Uploads the changes in this folder to GitHub, where Actions builds and publishes a new version.
 # Started by "Update GitHub.bat" with the Bash of Git for Windows. Safe to run again.
+# It needs only Git and the GitHub sign-in that Git keeps. Everything it reads from GitHub is public.
 set -uo pipefail
-export LC_ALL=C.UTF-8 GIT_TERMINAL_PROMPT=0 GH_PROMPT_DISABLED=1
+export LC_ALL=C.UTF-8
 
 branch=main
 workflow=release.yml
-site_workflow=website.yml
+api=${PARAPAR_API:-https://api.github.com}
 # A change in one of these needs a new version. The website and the documents do not.
-app_paths=(src android assets build.rs Cargo.toml Cargo.lock)
+app_paths=(src android ':!android/signed' assets build.rs Cargo.toml Cargo.lock)
 version_files='Cargo.toml|Cargo.lock|CHANGELOG.md'
 secret_path='(\.(p12|pfx|jks|keystore|pem|key)|(^|/)(password\.txt|\.env(\.(local|production))?))$|(^|/)android-signing(/|$)'
 secret_text='BEGIN [A-Z ]*PRIVATE KEY|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60}'
@@ -20,73 +21,30 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 root=$PWD
 
 step() { printf '\n\033[36m> %s\033[0m\n' "$1"; }
-warn() { printf '\033[33mWARNING: %s\033[0m\n' "$1"; }
 stop() { printf '\n\033[31mSTOPPED: %s\033[0m\n' "$1"; exit 1; }
-is_yes() { case ${1,,} in y | yes) return 0 ;; *) return 1 ;; esac; }
 # Reads an answer without the line end that some Windows consoles add.
 ask() { local answer=; read -r -p "$1" answer || true; printf '%s' "${answer%$'\r'}"; }
 
 git_() {
     git -c safe.directory="$root" -c safe.directory="$(cygpath -m "$root" 2> /dev/null || echo "$root")" \
-        -c core.quotepath=false -c core.safecrlf=false \
-        -c credential.helper= -c 'credential.helper=!gh auth git-credential' "$@"
+        -c core.quotepath=false -c core.safecrlf=false "$@"
 }
 # Runs git, shows its message and stops when it fails.
 must_git() { git_ "$@" 2> "$temp/git-error" || stop "git $1 failed: $(< "$temp/git-error")"; }
 
-# Prints a value from GitHub. Returns 1 when GitHub says that the thing does not exist.
-github() { # path, jq filter
-    # With an error, gh prints the answer of GitHub as if it were the value.
-    if gh api "$1" --jq "$2" > "$temp/gh-answer" 2> "$temp/gh-error"; then
-        tr -d '\r' < "$temp/gh-answer"
-        return 0
-    fi
-    grep -q 'HTTP 404' "$temp/gh-error" && return 1
-    # This may run in a subshell, so the caller also stops when it sees code 2.
-    printf '\n\033[31mGitHub did not answer: %s\033[0m\n' "$(< "$temp/gh-error")" >&2
-    return 2
+# Puts the public answer of GitHub into 'answer'. Returns 1 when the thing does not exist, 2 at any other failure.
+github() { # path
+    local code
+    answer=
+    code=$(curl -sS -L -m 30 -o "$temp/answer" -w '%{http_code}' "$api/$1" 2> /dev/null) || return 2
+    case $code in
+        200) answer=$(tr -d '\r' < "$temp/answer") ;;
+        404) return 1 ;;
+        *) return 2 ;;
+    esac
 }
-# Puts the value into the variable, empty when it does not exist, and stops at any other failure.
-load() { # variable, path, jq filter
-    local value code=0
-    value=$(github "$2" "$3") || code=$?
-    [ $code = 2 ] && stop 'GitHub could not be reached. Try again later.'
-    printf -v "$1" '%s' "$value"
-}
-
-install_gh() {
-    command -v gh > /dev/null && return
-    # A window that was open during the installation does not know the new program yet.
-    PATH=$PATH:"/c/Program Files/GitHub CLI"
-    command -v gh > /dev/null && return
-    command -v winget > /dev/null || stop 'GitHub CLI is missing. Install it from https://cli.github.com, then run this again.'
-    step 'Installing GitHub CLI (Windows may ask for permission)'
-    winget install --id GitHub.cli --exact --source winget --accept-package-agreements --accept-source-agreements
-    command -v gh > /dev/null || stop 'GitHub CLI is still missing. Install it from https://cli.github.com, then run this again.'
-}
-
-sign_in() {
-    local answer scopes attempt can_push=''
-    for attempt in 1 2 3; do
-        if answer=$(gh api --include user 2> "$temp/gh-error" | tr -d '\r'); then
-            scopes=$(sed -n 's/^x-oauth-scopes: *//Ip' <<< "$answer")
-            # GitHub accepts a change of the build instructions only with the 'workflow' permission.
-            # A token without this header has its permissions set in another way.
-            if [ -z "$scopes" ] || grep -qw workflow <<< "$scopes"; then
-                login=$(gh api user --jq .login | tr -d '\r')
-                account_id=$(gh api user --jq .id | tr -d '\r')
-                load can_push "repos/$repository" .permissions.push
-                [ "$can_push" = true ] && return
-                warn "The GitHub account '$login' may not change $repository."
-            fi
-        fi
-        grep -qiE 'error connecting|dial tcp|no such host|timeout' "$temp/gh-error" && stop 'GitHub could not be reached. Check the internet connection, then run this again.'
-        [ $attempt = 3 ] && break
-        step "Sign in to GitHub as ${repository%%/*} in the browser"
-        GH_PROMPT_DISABLED='' gh auth login --hostname github.com --git-protocol https --web --scopes workflow
-    done
-    stop "Sign in to github.com as ${repository%%/*} in your browser, then run this again."
-}
+# Prints the first value with this name in 'answer'.
+field() { grep -oE "\"$1\": *(\"[^\"]*\"|[0-9a-z]+)" <<< "$answer" | head -n 1 | sed -E 's/^"[^"]*": *//; s/"//g'; }
 
 check_paths() { # list of files on the input
     local bad
@@ -214,93 +172,40 @@ raise_version() {
     echo "New version: $new (was $old)"
 }
 
-# Stores the Android signing key as encrypted secrets of the repository. Actions can use
-# them, but nobody can read them back.
-store_signing_key() {
-    local names folder key=
-    load names "repos/$repository/actions/secrets?per_page=100" '.secrets[].name'
-    grep -qx ANDROID_KEYSTORE_BASE64 <<< "$names" && grep -qx ANDROID_KEYSTORE_PASSWORD <<< "$names" && return
-    for folder in "$HOME/Downloads" "$root/../android-signing"; do
-        if [ -f "$folder/parapar.p12" ] && [ -f "$folder/password.txt" ]; then key=$folder; break; fi
-    done
-    if [ -z "$key" ]; then
-        warn 'The build has no Android signing key, so it cannot make a new Android app.
-Put parapar.p12 and password.txt into your Downloads folder and run this again.'
-        is_yes "$(ask 'Go on without a new Android app? Type yes: ')" || stop 'Nothing was uploaded.'
-        return
-    fi
-    step 'Storing the Android signing key encrypted on GitHub'
-    base64 "$key/parapar.p12" | tr -d '\r\n' | gh secret set ANDROID_KEYSTORE_BASE64 --repo "$repository" > /dev/null &&
-        tr -d '\r\n' < "$key/password.txt" | gh secret set ANDROID_KEYSTORE_PASSWORD --repo "$repository" > /dev/null ||
-        stop 'GitHub did not store the signing key.'
-    echo 'Keep your own copy in a safe place, outside this folder.'
-}
-
-# Turns on GitHub Pages. A failure here must not stop the upload of the app.
-enable_website() {
-    gh api -X POST "repos/$repository/pages" -f build_type=workflow > /dev/null 2> "$temp/gh-error" && return
-    grep -q 'HTTP 409' "$temp/gh-error" && return
-    warn "GitHub did not turn on the website: $(< "$temp/gh-error")
-Turn it on at https://github.com/$repository/settings/pages with 'GitHub Actions' as the source."
-    return 1
-}
-
-start_workflow() { gh api -X POST "repos/$repository/actions/workflows/$1/dispatches" -f ref="$branch" > /dev/null || stop "GitHub could not start $1."; }
-# Prints id, status, result and address of the newest run for a commit.
-last_run() { github "repos/$repository/actions/workflows/$1/runs?head_sha=$2&per_page=1" '.workflow_runs[0] // empty | "\(.id) \(.status) \(.conclusion) \(.html_url)"'; }
-
-wait_for_build() { # commit, id of an earlier run
-    local id='' status result url attempt next
-    for attempt in {1..20}; do
-        read -r id status result url <<< "$(last_run "$workflow" "$1" 2> /dev/null)"
-        [ -n "$id" ] && [ "$id" != "${2:-}" ] && break
-        id=
-        sleep 3
-    done
-    [ -n "$id" ] || stop "The build did not start. Look at https://github.com/$repository/actions"
+wait_for_build() { # commit
+    local id='' status='' result='' failures=0 page="https://github.com/$repository/actions"
     echo 'Building on GitHub. This takes several minutes. You may close this window, the build goes on.'
-    echo "  $url"
     while [ "$status" != completed ]; do
         printf .
-        sleep 10
-        # A short network failure must not end the waiting.
-        next=$(github "repos/$repository/actions/runs/$id" '"\(.status) \(.conclusion)"' 2> /dev/null) && read -r status result <<< "$next"
+        # Without a sign-in, GitHub answers only 60 questions in an hour.
+        sleep "${PARAPAR_WAIT:-20}"
+        if github "repos/$repository/actions/workflows/$workflow/runs?head_sha=$1&per_page=1" && [ -n "$(field status)" ]; then
+            id=$(field id) status=$(field status) result=$(field conclusion) failures=0
+        else
+            failures=$((failures + 1))
+            [ $failures -lt 6 ] || stop "The upload is done, but the state of the build could not be read. Look at $page"
+        fi
     done
     echo
-    [ "$result" = success ] || stop "The build ended with '$result', so no new version was published.
+    [ "$result" = success ] || stop "The upload is done, but the build ended with '$result', so no new version was published.
 Open this page to see why, or send the link to Claude:
-$url"
-}
-
-show_website() { # commit
-    local site id='' status result url
-    load site "repos/$repository/pages" .html_url
-    [ -n "$site" ] || return 0
-    printf '\nWebsite: %s\n' "$site"
-    read -r id status result url <<< "$(last_run "$site_workflow" "$1")"
-    [ -n "$id" ] || return 0
-    if [ "$status" != completed ]; then
-        echo '  The newest website is still being published. Look again in a few minutes.'
-    elif [ "$result" != success ]; then
-        warn "The newest website was not published. See $url"
-    fi
+$page/runs/$id"
 }
 
 main() {
-    [ -e .git ] || stop "This folder has no '.git' folder. Use the folder from Parapar-GitHub.zip, or one made with 'git clone'."
-    local current remote private page address new_site='' pages upload='' head release published id status rest
+    [ -e .git ] || stop "This folder has no '.git' folder. Use one made with 'git clone'."
+    local current remote owner page head account_id='' version
     current=$(must_git rev-parse --abbrev-ref HEAD) || exit 1
     [ "$current" = "$branch" ] || stop "This folder is on the branch '$current'. Switch to '$branch', then run this again."
     remote=$(git_ config --get remote.origin.url)
     [[ $remote =~ github\.com[:/]([^/]+/[^/]+)$ ]] || stop "'origin' is not a GitHub repository."
     repository=${BASH_REMATCH[1]%.git}
+    owner=${repository%%/*}
+    page=https://github.com/$repository
 
-    install_gh
-    sign_in
     # This address of GitHub keeps the real email address out of the public history.
-    identity=(-c "user.name=$login" -c "user.email=$account_id+$login@users.noreply.github.com")
-    load private "repos/$repository" .private
-    load page "repos/$repository" .html_url
+    github "users/$owner" && account_id=$(field id)
+    identity=(-c "user.name=$owner" -c "user.email=${account_id:+$account_id+}$owner@users.noreply.github.com")
 
     save_changes
     step "Getting the newest state of $repository"
@@ -314,55 +219,20 @@ main() {
     [ ! -s "$temp/leaks" ] || stop "A saved change contains a password or key, so nothing was uploaded. Ask Claude to remove it from the history:
 $(< "$temp/leaks")"
 
-    address=${repository,,}
-    address="https://${address%%/*}.github.io/${address#*/}/"
-    if [ -f ".github/workflows/$site_workflow" ] && [ "$private" = false ]; then
-        load pages "repos/$repository/pages" .html_url
-        [ -n "$pages" ] || new_site=yes
-    fi
-    if ! git_ cat-file -e "origin/$branch:tools" 2> /dev/null; then
-        printf '\nFirst upload to %s\n' "$page"
-        if [ "$private" = true ]; then echo '  This repository is PRIVATE.'; else echo '  This repository is PUBLIC, so everyone can see the code.'; fi
-        echo "  Version $(app_version), $(git_ ls-files | wc -l | tr -d ' ') files."
-        [ -z "$new_site" ] || echo "  The website goes online for everyone at $address"
-        echo
-        is_yes "$(ask 'Upload? Type yes: ')" || { echo 'Stopped. Nothing was uploaded.'; return; }
-    elif [ -n "$new_site" ]; then
-        printf '\nThe website is not online yet. It would be public at %s\n' "$address"
-        is_yes "$(ask 'Put it online? Type yes: ')" || new_site=
-    fi
-    [ "$private" = false ] || warn 'This repository is private, so visitors and the app cannot download new versions. Make it public in its Settings on GitHub.'
-
-    store_signing_key
-    # Before the upload, so that the upload itself publishes the website.
-    if [ -n "$new_site" ]; then enable_website || new_site=; fi
-
+    version=$(app_version)
     head=$(must_git rev-parse HEAD) || exit 1
-    release="repos/$repository/releases/tags/v$(app_version)"
-    [ "$head" = "$(git_ rev-parse "origin/$branch")" ] || upload=yes
-    if [ -n "$new_site" ] && [ -z "$upload" ]; then start_workflow "$site_workflow"; fi
-    load published "$release" .html_url
-    if [ -n "$upload" ]; then
+    if [ "$head" = "$(git_ rev-parse "origin/$branch")" ]; then
+        printf '\nNothing new to upload.\n'
+        # The code is there, but its build failed or is still running.
+        has_tag "$version" || stop "Version $version is not published yet. Open $page/actions, choose the last Release run and click 'Re-run jobs'."
+    else
         step "Uploading to $repository"
         must_git push --quiet origin "HEAD:$branch"
-        step 'Waiting for GitHub Actions'
         wait_for_build "$head"
-    elif [ -n "$published" ]; then
-        printf '\nNothing new to upload.\n'
-    else
-        # The code is there, but its build failed or never ran.
-        step "Version $(app_version) is not published yet. Building it"
-        read -r id status rest <<< "$(last_run "$workflow" "$head")"
-        if [ -z "$id" ] || [ "$status" = completed ]; then start_workflow "$workflow"; else id=; fi
-        wait_for_build "$head" "$id"
     fi
 
-    load published "$release" .html_url
-    [ -n "$published" ] || stop "Version $(app_version) is not on the release page. Look at $page/actions"
-    printf '\n\033[32mDone. Everything is on GitHub. The newest version is %s.\033[0m\n  %s\n' "$(app_version)" "$published"
-    printf '\nLinks that always give the newest version:\n'
-    github "$release" '.assets[].name | select(startswith("Parapar-"))' | sed "s#^#  $page/releases/latest/download/#"
-    show_website "$head"
+    printf '\n\033[32mDone. Everything is on GitHub. The newest version is %s.\033[0m\n  %s\n' "$version" "$page/releases/tag/v$version"
+    printf '\nLink that always gives the newest version:\n  %s\n' "$page/releases/latest/download/Parapar-Windows.zip"
 }
 
 # In a function and with this exit, Bash has read the whole file before the update replaces it.

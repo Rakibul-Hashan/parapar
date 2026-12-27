@@ -14,6 +14,8 @@ if [ -f android/build/parapar.apk ]; then
     if [ -f android/build/parapar-control.apk ]; then
         cp android/build/parapar-control.apk dist/Parapar-Android-Control.apk
     fi
+elif [ -d "android/signed/$version" ]; then
+    cp "android/signed/$version"/*.apk dist/
 else
     # Android accepts an update only with the same signature, so an unsigned app is of no use.
     echo "::warning::The Android signing key is not set. Using the Android app of the last release."
