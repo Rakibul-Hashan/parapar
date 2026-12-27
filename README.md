@@ -36,6 +36,26 @@ It runs outside the Windows kernel. Its additional monitors are disconnected whi
 If the screen stays black after an update of the graphics driver, start Windows in safe mode and remove
 "Virtual Display Driver" in Device Manager; this is a known problem of that project.
 
+## Android phones
+
+The Android app shows the phone on the PC, or the PC on the phone. It needs Android 10 or newer.
+
+1. Copy `parapar.apk` to the phone and open it. Android asks whether to allow apps from this source.
+2. Open Parapar on the PC and on the phone, both in the same network.
+3. On the phone, tap the PC and type the PIN that the PC shows.
+4. Tap **Show phone on PC** or **Control PC**.
+
+To control the phone from the PC, turn on **Parapar control** once: tap **Turn on** in the app, then choose it in
+the accessibility settings. If Android says "Restricted setting", tap **App info**, then the three dots at the
+top, then **Allow restricted settings**, and try again.
+
+| In the phone's window | On the phone |
+| --- | --- |
+| Click, drag, wheel | Tap, swipe, scroll |
+| Right button or Esc | Back |
+| Middle button | Home |
+| Keyboard, Ctrl+V | Types and pastes text |
+
 ## Devices on the network
 
 The Computers page lists everything on the same network. Only computers with Parapar open can connect.
@@ -43,11 +63,12 @@ While that page is open, Parapar sends mDNS, NetBIOS and SSDP questions to the l
 30 seconds. It opens no connections to the devices and sends nothing outside the network. Turn it off with
 **Find all devices**.
 
-## Known limits in 0.4
+## Known limits in 0.5
 
-- Macs, Linux computers and phones are listed but cannot connect.
+- The Android app is not tested on a real phone yet.
+- Macs, Linux computers and iPhones are listed but cannot connect.
 - Extend is not tested on real Windows yet; everything else was tested between two Wine desktops.
-- Runs on Windows only.
+- The PC app runs on Windows only.
 - Files are copied and pasted, not dragged from one PC to another. They travel when you copy, so large
   files need a moment before you can paste.
 - To control a program that runs as administrator, use **General > Restart as administrator** on that PC.
@@ -75,6 +96,8 @@ While that page is open, Parapar sends mDNS, NetBIOS and SSDP questions to the l
 | `src/scan.rs` | Finding and naming other devices on the network |
 | `src/projector.rs` | Sending a monitor to another PC and showing it there |
 | `src/video.rs`, `src/stage.rs` | Compressing the changes of a picture, and drawing it |
+| `android/core/` | The connection and the picture format in Java, without Android |
+| `android/app/` | The Android app |
 | `src/clipboard.rs` | Detecting, sending and receiving clipboard content |
 | `src/platform/` | Operating system interface, with the Windows implementation |
 | `src/ui/` | Window and notification icon |
@@ -87,6 +110,8 @@ Port 47810 is used for TCP (all traffic) and UDP (finding other computers with P
 cargo test                                               # any OS
 cargo build --release                                    # on Windows
 cargo build --release --target x86_64-pc-windows-gnu     # on Linux, needs mingw-w64
+android/check.sh                                         # the Java code against the real engine
+android/build.sh                                         # parapar.apk, on Debian or Ubuntu
 ```
 
 ## Origin
@@ -98,3 +123,4 @@ license. Both texts are in `assets/fonts/`.
 The display driver in `assets/display-driver/` is the unchanged release 25.7.23 of Virtual Display Driver, under
 the MIT license in the same folder. The JPEG encoder `jpeg-encoder` is based in part on the work of the
 Independent JPEG Group.
+The Android app includes parts of Bouncy Castle under the MIT license, see `android/BouncyCastle-LICENSE.txt`.

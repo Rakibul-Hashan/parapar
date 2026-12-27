@@ -2,6 +2,30 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [SemVer](https://semver.org/).
 
+## [0.5.0] - 2026-12-27
+
+Android phones: see and control the phone on the PC, and the PC on the phone.
+
+### Added
+
+- An Android app, `parapar.apk`, for Android 10 and newer. It lists the PCs on the network and connects with the same PIN as a PC.
+- "Show phone on PC" opens the phone's screen in a window on the PC. Click to tap, drag to swipe, use the wheel to scroll, and type on the keyboard. Ctrl+V pastes the PC's text. The right button is Back, the middle one is Home, and the bar below the picture has Back, Home and Recents. The window follows when the phone is turned.
+- "Control PC" shows the main monitor of the PC on the phone. Tap to click, hold to right-click, drag to drag. Two fingers scroll, or zoom when they move apart. The keyboard button types in any language that the phone's keyboard has.
+- New page "Phone" with the steps, the connected phones and a switch that keeps phones out.
+
+### Details
+
+- The connection has the same encryption as between PCs. A phone stays connected only while one of the two functions is in use.
+- To let the PC control the phone, turn on "Parapar control" in Android's accessibility settings. Without it the PC can only watch. Android 13 and newer first need "Allow restricted settings" in the app info.
+- Android asks every time before an app may show the screen, and stops when the phone is locked. No app can change that.
+- 0.5.0 works with PCs that have 0.2.0 to 0.4.0. Phones need 0.5.0 on the PC.
+
+### Limits
+
+- The Android app has not been tried on a real phone yet.
+- No sound. Apps that protect their content, such as banking and video apps, stay black.
+- Before Android 13, typing into password fields does not work.
+
 ## [0.4.0] - 2026-12-27
 
 Use the screen of another PC as a monitor.

@@ -32,6 +32,7 @@ public final class Check {
     private Check() {}
 
     public static void main(String[] arguments) throws Exception {
+        checkComposition();
         InetSocketAddress address = new InetSocketAddress("127.0.0.1", Integer.parseInt(arguments[0]));
         BufferedReader commands = new BufferedReader(new InputStreamReader(System.in));
         Pairing pairing = null;
@@ -66,6 +67,25 @@ public final class Check {
                 default:
                     connection.close();
             }
+        }
+    }
+
+    /** Replays changes of a word the way a PC would apply them. */
+    private static void checkComposition() {
+        Composition composition = new Composition();
+        StringBuilder typed = new StringBuilder();
+        for (String word : new String[] {"k", "ক", "কি", "কী", "", "a😀", "a😃", "a😃b"}) {
+            for (int deleted = composition.replace(word); deleted > 0; deleted--) {
+                typed.setLength(typed.offsetByCodePoints(typed.length(), -1));
+            }
+            typed.append(composition.added());
+            if (!typed.toString().equals(word)) {
+                throw new AssertionError(word + " became " + typed);
+            }
+        }
+        composition.finish();
+        if (composition.replace("next") != 0) {
+            throw new AssertionError("a finished word was changed");
         }
     }
 
