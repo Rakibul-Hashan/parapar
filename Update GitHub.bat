@@ -12,7 +12,7 @@ rem The brackets make Windows read all of this first, because the update can rep
     ) else if not defined BASH (
         echo Git is missing. Install it from https://git-scm.com/download/win, then open this file again.
     ) else (
-        "%BASH%" --login tools/update-github.sh
+        "%BASH%" tools/update-github.sh
     )
     echo.
     pause
