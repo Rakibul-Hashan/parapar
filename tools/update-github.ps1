@@ -10,6 +10,7 @@ $ProgressPreference = 'SilentlyContinue'
 $Root = Split-Path $PSScriptRoot -Parent
 $Branch = 'main'
 $Workflow = 'release.yml'
+$SiteWorkflow = 'website.yml'
 # A change in one of these needs a new version. The website and the documents do not.
 $AppPaths = 'src', 'android', 'assets', 'build.rs', 'Cargo.toml', 'Cargo.lock'
 $KeySecrets = 'ANDROID_KEYSTORE_BASE64', 'ANDROID_KEYSTORE_PASSWORD'
@@ -270,9 +271,33 @@ function Set-SigningKey([string]$Repository) {
     Write-Host 'Stored encrypted on GitHub. Keep your own copy in a safe place, outside this folder.'
 }
 
-function Get-Run([string]$Repository, [string]$Commit) {
-    $answer = Get-GitHub "repos/$Repository/actions/workflows/$Workflow/runs?head_sha=$Commit&per_page=1"
+function Get-Run([string]$Repository, [string]$Commit, [string]$File = $Workflow) {
+    $answer = Get-GitHub "repos/$Repository/actions/workflows/$File/runs?head_sha=$Commit&per_page=1"
     if ($answer) { @($answer.workflow_runs) | Select-Object -First 1 }
+}
+
+function Start-Workflow([string]$Repository, [string]$File) {
+    $start = Invoke-Captured 'gh' @('api', '-X', 'POST', "repos/$Repository/actions/workflows/$File/dispatches", '-f', "ref=$Branch")
+    if ($start.Code -ne 0) { throw "GitHub could not start ${File}:`n$($start.Err)" }
+}
+
+# Turns on GitHub Pages. A failure here must not stop the upload of the app.
+function Enable-Website([string]$Repository) {
+    $result = Invoke-Captured 'gh' @('api', '-X', 'POST', "repos/$Repository/pages", '-f', 'build_type=workflow')
+    if ($result.Code -eq 0 -or $result.Err -match 'HTTP 409') { return $true }
+    Write-Warning "GitHub did not turn on the website: $($result.Err)`nTurn it on at https://github.com/$Repository/settings/pages with 'GitHub Actions' as the source."
+    $false
+}
+
+# Shows where the website is, or why the newest one is not there.
+function Show-Website([string]$Repository, [string]$Commit) {
+    $site = Get-GitHub "repos/$Repository/pages"
+    if (-not $site) { return }
+    Write-Host "`nWebsite: $($site.html_url)"
+    $run = Get-Run $Repository $Commit $SiteWorkflow
+    if (-not $run) { return }
+    if ($run.status -ne 'completed') { Write-Host '  The newest website is still being published. Look again in a few minutes.' }
+    elseif ($run.conclusion -ne 'success') { Write-Warning "The newest website was not published. See $($run.html_url)" }
 }
 
 # Waits for the build and returns whether it succeeded.
@@ -324,21 +349,33 @@ function Invoke-Update {
     $leaks = @(Get-GitLines @('log', "origin/$Branch..HEAD", '-G', $SecretText, '--oneline'))
     if ($leaks.Count -gt 0) { throw "A saved change contains a password or key, so nothing was uploaded. Ask Claude to remove it from the history:`n$($leaks -join "`n")" }
 
+    $hasSite = Test-Path -LiteralPath (Join-Path $Root ".github/workflows/$SiteWorkflow")
+    # Pages needs a public repository on a free account.
+    $newSite = $hasSite -and -not $github.Repo.private -and -not (Get-GitHub "repos/$repository/pages")
+    $owner, $name = $repository.ToLowerInvariant().Split('/')
     if (-not (Test-Git @('cat-file', '-e', "origin/${Branch}:tools/update-github.ps1"))) {
         $kind = if ($github.Repo.private) { 'PRIVATE' } else { 'PUBLIC, so everyone can see the code' }
         Write-Host "`nFirst upload to $($github.Repo.html_url)" -ForegroundColor Yellow
         Write-Host "  This repository is $kind."
         Write-Host "  Version $(Get-AppVersion), $((Get-GitLines @('ls-files')).Count) files."
+        if ($newSite) { Write-Host "  The website goes online for everyone at https://$owner.github.io/$name/" }
         if ((Read-Host "`nUpload? Type yes") -notin 'yes', 'y') { Write-Host 'Stopped. Nothing was uploaded.'; return }
+    } elseif ($newSite) {
+        Write-Host "`nThe website is not online yet. It would be public at https://$owner.github.io/$name/" -ForegroundColor Yellow
+        $newSite = (Read-Host 'Put it online? Type yes') -in 'yes', 'y'
     }
     if ($github.Repo.private) { Write-Warning 'This repository is private, so visitors and the app cannot download new versions. Make it public in its Settings on GitHub.' }
 
     Set-SigningKey $repository
+    # Before the upload, so that the upload itself publishes the website.
+    if ($newSite) { $newSite = Enable-Website $repository }
 
     $version = Get-AppVersion
     $commit = Invoke-Git @('rev-parse', 'HEAD')
     $release = "repos/$repository/releases/tags/v$version"
-    if ($commit -ne (Invoke-Git @('rev-parse', "origin/$Branch"))) {
+    $upload = $commit -ne (Invoke-Git @('rev-parse', "origin/$Branch"))
+    if ($newSite -and -not $upload) { Start-Workflow $repository $SiteWorkflow }
+    if ($upload) {
         Write-Step "Uploading to $repository"
         Invoke-Git @('push', '--quiet', 'origin', "HEAD:$Branch") | Out-Null
         Write-Step 'Waiting for GitHub Actions'
@@ -352,8 +389,7 @@ function Invoke-Update {
         $lastId = $null
         if ($last -and $last.status -eq 'completed') { $lastId = $last.id }
         if (-not $last -or $lastId) {
-            $start = Invoke-Captured 'gh' @('api', '-X', 'POST', "repos/$repository/actions/workflows/$Workflow/dispatches", '-f', "ref=$Branch")
-            if ($start.Code -ne 0) { throw "The build could not be started:`n$($start.Err)" }
+            Start-Workflow $repository $Workflow
         }
         Wait-Build $repository $commit $lastId
     }
@@ -365,6 +401,7 @@ function Invoke-Update {
     Write-Host "  $($published.html_url)"
     Write-Host "`nLinks that always give the newest version:"
     $published.assets | Where-Object { $_.name -like 'Parapar-*' } | ForEach-Object { Write-Host "  $page/releases/latest/download/$($_.name)" }
+    if ($hasSite) { Show-Website $repository $commit }
 }
 
 try { Invoke-Update } catch {
