@@ -20,8 +20,8 @@ If the repository moves or a release file gets another name, change `src/config/
 
 ## Publishing
 
-Vercel builds and publishes the site after every push to `main`. `vercel.json` in the root of the repository holds the
-build settings, so a new Vercel project needs none: import the repository, leave everything as it is and deploy.
+Vercel builds and publishes the site after every push to `main`. `vercel.json` in this folder holds the build settings.
+In a new Vercel project, set **Root Directory** to `website`, leave everything else as it is and deploy.
 
 On another host, set the root folder to `website`, the command to `npm run build` and the output to `out`. The build
 reads the changelog one folder up, so that host has to check out the whole repository. Two settings, both optional:
