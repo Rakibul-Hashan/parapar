@@ -151,6 +151,10 @@ android/check.sh                                         # the Java code against
 android/build.sh                                         # both Android apps, on Debian or Ubuntu
 ```
 
+## Website
+
+The download page is in `website/`, with its own README. `.github/workflows/website.yml` publishes it on GitHub Pages.
+
 ## Origin
 
 Parapar is original code. ShareMouse was studied for its feature set only: no ShareMouse code,

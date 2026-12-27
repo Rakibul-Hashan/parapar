@@ -1,0 +1,69 @@
+# Builds the folder website/ and publishes it on GitHub Pages.
+# Does nothing until Pages is on: Settings > Pages > Source > GitHub Actions.
+name: Website
+
+on:
+  push:
+    branches: [main]
+    paths: [website/**, CHANGELOG.md, .github/workflows/website.yml]
+  workflow_dispatch:
+
+concurrency:
+  group: website
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: read
+    outputs:
+      pages: ${{ steps.pages.outputs.ready }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check whether Pages is on
+        id: pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if site=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq 'select(.build_type == "workflow").html_url') && [ -n "$site" ]; then
+            site=${site%/}
+            path=$(echo "$site" | sed -E 's#^https?://[^/]+##')
+            echo "NEXT_PUBLIC_SITE_URL=$site" >> "$GITHUB_ENV"
+            echo "NEXT_PUBLIC_BASE_PATH=$path" >> "$GITHUB_ENV"
+            echo "ready=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::The website is not published. Turn on Settings > Pages > Source > GitHub Actions."
+          fi
+
+      # Without Pages the site is still built, so a mistake shows up early.
+      - name: Build
+        working-directory: website
+        run: |
+          npm ci
+          npm run build
+
+      - uses: actions/upload-pages-artifact@v4
+        if: steps.pages.outputs.ready
+        with:
+          path: website/out
+
+  publish:
+    needs: build
+    if: needs.build.outputs.pages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
