@@ -1,0 +1,85 @@
+# Builds the version in Cargo.toml and publishes it, unless that version is already published.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Two builds must not publish at the same time.
+concurrency:
+  group: release
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    # Newer Ubuntu versions may lack the Android packages.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Look up the version
+        id: version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          if gh release view "v$version" > /dev/null 2>&1; then
+            echo "::notice::Version $version is already published. Nothing to build."
+          else
+            echo "build=yes" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install the build tools
+        if: steps.version.outputs.build
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q aapt apksigner dalvik-exchange default-jdk-headless gcc-mingw-w64-x86-64 zipalign
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustup target add x86_64-pc-windows-gnu
+
+      - uses: actions/cache@v6
+        if: steps.version.outputs.build
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: cargo-${{ hashFiles('Cargo.lock') }}
+
+      - name: Test
+        if: steps.version.outputs.build
+        run: cargo test --locked
+
+      - name: Build for Windows
+        if: steps.version.outputs.build
+        run: cargo build --release --locked --target x86_64-pc-windows-gnu
+
+      - name: Build for Android
+        if: steps.version.outputs.build
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            export KEYSTORE="$RUNNER_TEMP/parapar.p12"
+            trap 'rm -f "$KEYSTORE"' EXIT
+            echo "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE"
+          fi
+          android/build.sh
+          BOUNCY_CASTLE=$(ls "$PWD"/android/build/lib/bcprov-*.jar) android/check.sh
+
+      - name: Collect the files
+        if: steps.version.outputs.build
+        run: tools/package.sh
+
+      - name: Publish
+        if: steps.version.outputs.build
+        run: |
+          gh release create "v$VERSION" dist/* --target "$GITHUB_SHA" --title "Parapar $VERSION" \
+            --notes-file target/release-notes.md --latest

@@ -1,2 +1,9 @@
 target/
 /android/build/
+/dist/
+node_modules/
+# Never upload the Android signing key.
+android-signing/
+*.p12
+*.jks
+*.keystore

@@ -5,6 +5,9 @@ The name is a working title.
 
 ## Quick start
 
+[Download for Windows](https://github.com/Rakibul-Hashan/parapar/releases/latest/download/Parapar-Windows.zip) ·
+[Download for Android](https://github.com/Rakibul-Hashan/parapar/releases/latest/download/Parapar-Android.apk)
+
 1. Copy `parapar.exe` to every PC and open it. If Windows Firewall asks, allow **Private networks**.
 2. On one PC, click **Connect** next to the other PC's name. The other PC shows a PIN; type it in.
 3. Drag the screens so they match your desk.
@@ -103,6 +106,16 @@ While that page is open, Parapar sends mDNS, NetBIOS and SSDP questions to the l
 | `src/ui/` | Window and notification icon |
 
 Port 47810 is used for TCP (all traffic) and UDP (finding other computers with Parapar).
+
+## Publish a new version
+
+On Windows, double-click `Update GitHub.bat`. It uploads the changes in this folder and raises the version when
+the app changed. GitHub Actions (`.github/workflows/release.yml`) then tests, builds and publishes it under
+[Releases](https://github.com/Rakibul-Hashan/parapar/releases). The file names there stay the same, so
+`releases/latest/download/Parapar-Windows.zip` is always the newest version.
+
+The first run asks for the Android signing key and stores it as encrypted secrets of the repository. Never put
+the key into this folder.
 
 ## Build and test
 
