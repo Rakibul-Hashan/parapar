@@ -138,8 +138,11 @@ the app changed. GitHub Actions (`.github/workflows/release.yml`) then tests, bu
 [Releases](https://github.com/Rakibul-Hashan/parapar/releases). The file names there stay the same, so
 `releases/latest/download/Parapar-Windows.zip` is always the newest version.
 
-The first run asks for the Android signing key and stores it as encrypted secrets of the repository. Never put
-the key into this folder.
+The file uses only Git and the GitHub sign-in that Git keeps.
+
+The Android apps have to be signed. The build signs them when the repository has the secrets
+`ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD`. Without them it takes the signed apps from
+`android/signed/<version>/`, or those of the last release. Never put the key itself into this folder.
 
 ## Build and test
 
