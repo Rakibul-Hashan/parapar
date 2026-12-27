@@ -9,7 +9,7 @@ const STEPS: [(&str, &str); 4] = [
     ("1.  Install the app on the phone", "Copy parapar.apk to an Android phone (version 10 or newer) and open it there."),
     ("2.  Use the same Wi-Fi", "The app lists every PC on the network that has Parapar open."),
     ("3.  Tap this PC and type the PIN", "The PIN appears here. This is needed only once."),
-    ("4.  Choose what to do", "“Show phone on PC” opens a window here. “Control PC” shows this desktop on the phone."),
+    ("4.  Choose what to do", "“Show on PC” opens a window here. “Control PC” shows this desktop on the phone."),
 ];
 
 impl App {

@@ -9,8 +9,6 @@ public final class ScreenSender {
     private static final int PART = 60000;
     private static final int MAX_WAITING = 2;
     private static final long WAIT = 8;
-    /** The PC gives up after a few seconds of silence. */
-    private static final long PING_INTERVAL = 1000;
 
     public static final class Frame {
         public final int width;
@@ -52,8 +50,14 @@ public final class ScreenSender {
     public void run(long id, String name) throws IOException {
         connection.send(Message.shows(id, name));
         Refusal.expectAcceptance(connection);
-        Thread reader = new Thread(this::read, "parapar-input");
+        Thread reader = new Thread("parapar-input") {
+            @Override
+            public void run() {
+                read();
+            }
+        };
         reader.start();
+        connection.keepAlive();
         try {
             send();
         } catch (InterruptedException error) {
@@ -111,17 +115,12 @@ public final class ScreenSender {
         int width = 0;
         int height = 0;
         long sent = 0;
-        long pinged = now();
         ArrayDeque<long[]> waiting = new ArrayDeque<>();
         while (failure == null) {
             Frame next = source.next(WAIT);
             if (next != null) {
                 frame = next;
                 isChanged = true;
-            }
-            if (now() - pinged >= PING_INTERVAL) {
-                pinged = now();
-                connection.send(Message.ping());
             }
             while (!waiting.isEmpty() && waiting.peek()[0] <= shown.get()) {
                 encoder.deliveredIn(now() - waiting.poll()[1]);

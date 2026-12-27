@@ -19,14 +19,14 @@ impl App {
                 Pairing::Idle => {}
                 Pairing::ShowPin { name, pin } => {
                     ui.label(bold(format!("{name} wants to connect"), 22.0));
-                    ui.label(RichText::new("Type this PIN on that computer:").color(palette.muted));
+                    ui.label(RichText::new("Type this PIN there:").color(palette.muted));
                     let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), 118.0), Sense::hover());
                     shapes::gradient(ui.painter(), area, 24.0, &shapes::VIOLET, palette);
                     let (first, second) = pin.split_at(3);
                     let pin = format!("{first} {second}");
                     let center = area.center();
                     ui.painter().text(center, Align2::CENTER_CENTER, pin, bold_font(58.0), Color32::WHITE);
-                    let warning = "The two computers will be able to control each other. Cancel if you did not start this.";
+                    let warning = "Both devices will be able to control each other. Cancel if you did not start this.";
                     ui.label(RichText::new(warning).size(13.5).color(palette.muted));
                     self.close_button(ui, "Cancel");
                 }

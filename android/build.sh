@@ -38,6 +38,11 @@ package() {
 package -m -J "$build/generated"
 javac --release 8 -Xlint:-options -encoding UTF-8 -classpath "$classes:$crypto" -d "$build/classes" \
     $(find app/src core "$build/generated" -name '*.java')
+# This converter keeps lambdas as they are, and Android stops when it meets one.
+if grep -rl LambdaMetafactory "$build/classes"; then
+    echo "These classes use lambdas or method references. Use anonymous classes instead." >&2
+    exit 1
+fi
 python3 -I pick_classes.py "$crypto" "$build/classes" \
     org/bouncycastle/crypto/digests/Blake2sDigest org/bouncycastle/math/ec/rfc7748/X25519
 dalvik-exchange --dex --min-sdk-version=29 --output="$build/dex/classes.dex" "$build/classes"

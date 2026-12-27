@@ -213,10 +213,13 @@ final class RemoteView extends View implements ScreenReceiver.Display {
         }
     }
 
-    /** Fits the picture into the part above the keyboard, with zoom on top. */
+    /**
+     * Fits the picture into the screen, with zoom on top. It keeps its size when
+     * the keyboard covers the lower part, and moves instead.
+     */
     private void place() {
         int height = getHeight() - keyboardHeight;
-        float scale = zoom * Math.min((float) getWidth() / picture.getWidth(), (float) height / picture.getHeight());
+        float scale = zoom * Math.min((float) getWidth() / picture.getWidth(), (float) getHeight() / picture.getHeight());
         float roomX = Math.max(0, picture.getWidth() * scale - getWidth()) / 2;
         float roomY = Math.max(0, picture.getHeight() * scale - height) / 2;
         panX = Math.max(-roomX, Math.min(roomX, panX));
@@ -229,10 +232,25 @@ final class RemoteView extends View implements ScreenReceiver.Display {
     @Override
     public WindowInsets onApplyWindowInsets(WindowInsets insets) {
         if (Build.VERSION.SDK_INT >= 30) {
-            keyboardHeight = insets.getInsets(WindowInsets.Type.ime()).bottom;
-            invalidate();
+            setKeyboardHeight(insets.getInsets(WindowInsets.Type.ime()).bottom);
         }
         return super.onApplyWindowInsets(insets);
+    }
+
+    private void setKeyboardHeight(int height) {
+        if (height == keyboardHeight) {
+            return;
+        }
+        synchronized (lock) {
+            if (height > keyboardHeight && picture != null) {
+                // The last touch is most likely where the text goes.
+                float[] middle = {0, picture.getHeight() / 2f};
+                matrix.mapPoints(middle);
+                panY = middle[1] - startY;
+            }
+        }
+        keyboardHeight = height;
+        invalidate();
     }
 
     // ----- Touches -----

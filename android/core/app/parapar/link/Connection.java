@@ -26,7 +26,8 @@ public final class Connection implements Closeable {
     private static final byte[] PROLOGUE = ascii("parapar/2");
     private static final int CONNECT_TIMEOUT = 4000;
     /** The PC pings every second. */
-    private static final int TIMEOUT = 5000;
+    private static final int TIMEOUT = 6000;
+    private static final long PING_INTERVAL = 1000;
     private static final int TAG = 16;
     private static final int HASH = 32;
     /** Largest content of one message. */
@@ -122,6 +123,29 @@ public final class Connection implements Closeable {
                 throw new IOException("encryption failed", error);
             }
         }
+    }
+
+    /**
+     * Tells the PC every second that this side is there, until the connection
+     * is closed. It has a thread of its own, because a slow phone can need
+     * seconds for a large picture, and the PC gives up after a few.
+     */
+    public void keepAlive() {
+        Thread thread = new Thread("parapar-ping") {
+            @Override
+            public void run() {
+                try {
+                    while (true) {
+                        send(Message.ping());
+                        Thread.sleep(PING_INTERVAL);
+                    }
+                } catch (IOException | InterruptedException error) {
+                    // The connection has ended, which the thread that receives reports.
+                }
+            }
+        };
+        thread.setDaemon(true);
+        thread.start();
     }
 
     /** Only from one thread at a time. */

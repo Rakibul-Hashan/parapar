@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
@@ -46,13 +47,13 @@ public final class RemoteActivity extends Activity {
         remote = new RemoteView(this);
         content.addView(remote);
 
-        LinearLayout bar = ui.row();
+        // At the side, where a PC's picture leaves room on the longer screen of a phone.
+        LinearLayout bar = ui.column();
         bar.setBackgroundResource(R.drawable.bar);
         addButton(ui, bar, ui.icon(Ui.KEYBOARD, 22, android.R.color.white), R.string.keyboard, new Runnable() {
             @Override
             public void run() {
-                remote.requestFocus();
-                getSystemService(InputMethodManager.class).toggleSoftInput(InputMethodManager.SHOW_FORCED, 0);
+                toggleKeyboard();
             }
         });
         addKey(ui, bar, R.string.start_menu, RemoteView.WINDOWS);
@@ -63,10 +64,20 @@ public final class RemoteActivity extends Activity {
                 finish();
             }
         });
-        FrameLayout.LayoutParams top = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT, ui.dp(48), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-        top.topMargin = ui.dp(8);
-        content.addView(bar, top);
+        FrameLayout.LayoutParams side = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER_VERTICAL | Gravity.END);
+        side.setMarginEnd(ui.dp(6));
+        content.addView(bar, side);
+        // The buttons of Android appear together with the keyboard.
+        bar.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            @Override
+            @SuppressWarnings("deprecation")
+            public WindowInsets onApplyWindowInsets(View view, WindowInsets insets) {
+                view.setTranslationX(-insets.getSystemWindowInsetRight());
+                return insets;
+            }
+        });
 
         hint = ui.text(getString(R.string.hero_connecting, getIntent().getStringExtra("name")),
                 15, android.R.color.white);
@@ -82,8 +93,21 @@ public final class RemoteActivity extends Activity {
         connect();
     }
 
+    @SuppressWarnings("deprecation")
+    private void toggleKeyboard() {
+        remote.requestFocus();
+        InputMethodManager keyboard = getSystemService(InputMethodManager.class);
+        if (Build.VERSION.SDK_INT < 30) {
+            keyboard.toggleSoftInput(InputMethodManager.SHOW_FORCED, 0);
+        } else if (remote.getRootWindowInsets().isVisible(WindowInsets.Type.ime())) {
+            keyboard.hideSoftInputFromWindow(remote.getWindowToken(), 0);
+        } else {
+            keyboard.showSoftInput(remote, 0);
+        }
+    }
+
     private void addKey(Ui ui, LinearLayout bar, int label, final int[] key) {
-        TextView view = ui.text(getString(label), 15, android.R.color.white);
+        TextView view = ui.text(getString(label), 13, android.R.color.white);
         view.setGravity(Gravity.CENTER);
         addButton(ui, bar, view, label, new Runnable() {
             @Override
@@ -97,7 +121,7 @@ public final class RemoteActivity extends Activity {
         view.setContentDescription(getString(label));
         view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
         Ui.onClick(view, action);
-        bar.addView(view, ui.place(60, 48, 0, 0));
+        bar.addView(view, ui.place(48, 48, 0, 0));
     }
 
     @SuppressWarnings("deprecation")
@@ -143,6 +167,7 @@ public final class RemoteActivity extends Activity {
                 } catch (Refusal refusal) {
                     problem = refusal.getMessage();
                 } catch (IOException error) {
+                    Log.w("Parapar", "connection ended", error);
                     problem = getString(remote.hasPicture() ? R.string.ended : R.string.unreachable, pc.name);
                 } finally {
                     if (opened != null) {

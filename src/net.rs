@@ -21,7 +21,8 @@ const NOISE: &str = "Noise_NNpsk0_25519_ChaChaPoly_BLAKE2s";
 const PROLOGUE: &[u8] = b"parapar/2";
 const MAX_FRAME: usize = 65535;
 const TAG: usize = 16;
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+/// Old phones need a few seconds for the calculations.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(12);
 /// Silence longer than this means the other side is gone. Pings go out every
 /// second, so a healthy link never gets close.
 pub const LINK_TIMEOUT: Duration = Duration::from_secs(4);

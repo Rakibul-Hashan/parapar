@@ -23,6 +23,7 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
 import android.os.Looper;
+import android.util.Log;
 import app.parapar.link.Connection;
 import app.parapar.link.Message;
 import app.parapar.link.Refusal;
@@ -137,6 +138,7 @@ public final class ScreenService extends Service {
                 } catch (Refusal refusal) {
                     problem = refusal.getMessage();
                 } catch (IOException error) {
+                    Log.w("Parapar", "connection ended", error);
                     problem = getString(screen.isStarted() ? R.string.ended : R.string.unreachable, pc.name);
                 }
                 final String reason = problem;

@@ -11,7 +11,7 @@
     <string name="searching">Looking for PCs. Open Parapar on the PC, and use the same Wi-Fi on both.</string>
     <string name="ready">Connected before</string>
     <string name="not_paired">Tap to connect with a PIN</string>
-    <string name="show_phone">Show phone on PC</string>
+    <string name="show_phone">Show on PC</string>
     <string name="control_pc">Control PC</string>
     <string name="forget">Forget</string>
     <string name="address">Or type an IP address</string>

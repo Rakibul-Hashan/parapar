@@ -30,6 +30,7 @@ public final class ScreenReceiver {
     public static void run(Connection connection, long id, String name, Display display) throws IOException {
         connection.send(Message.controls(id, name));
         Refusal.expectAcceptance(connection);
+        connection.keepAlive();
         ByteArrayOutputStream update = new ByteArrayOutputStream();
         int width = 0;
         int height = 0;

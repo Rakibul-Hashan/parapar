@@ -16,7 +16,10 @@ import android.os.Looper;
 import android.provider.Settings;
 import android.text.InputFilter;
 import android.text.InputType;
+import android.text.method.DigitsKeyListener;
+import android.util.Log;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
@@ -179,13 +182,13 @@ public final class MainActivity extends Activity {
         field.setTextSize(15);
         field.setSingleLine();
         field.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
-        field.setKeyListener(android.text.method.DigitsKeyListener.getInstance("0123456789."));
+        field.setKeyListener(DigitsKeyListener.getInstance("0123456789."));
         field.setImeOptions(EditorInfo.IME_ACTION_GO);
         field.setBackgroundResource(R.drawable.card);
         field.setPadding(ui.dp(18), ui.dp(14), ui.dp(18), ui.dp(14));
         field.setOnEditorActionListener(new TextView.OnEditorActionListener() {
             @Override
-            public boolean onEditorAction(TextView view, int action, android.view.KeyEvent event) {
+            public boolean onEditorAction(TextView view, int action, KeyEvent event) {
                 String address = field.getText().toString().trim();
                 if (IP_ADDRESS.matcher(address).matches()) {
                     pair(new Store.Pc(address, address, Announcement.PORT));
@@ -369,9 +372,9 @@ public final class MainActivity extends Activity {
             button.setEnabled(isIdle);
             button.setAlpha(isIdle ? 1 : .4f);
         }
-        buttons.addView(show, ui.place(0, FILL, 1, 0));
+        buttons.addView(show, ui.place(0, WRAP, 1, 0));
         buttons.addView(space());
-        buttons.addView(control, ui.place(0, FILL, 1, 0));
+        buttons.addView(control, ui.place(0, WRAP, 1, 0));
         card.addView(buttons, ui.place(FILL, WRAP, 0, 16));
         return card;
     }
@@ -515,6 +518,7 @@ public final class MainActivity extends Activity {
                         }
                     });
                 } catch (IOException error) {
+                    Log.w("Parapar", "pairing failed", error);
                     fail(own, getString(R.string.pin_wrong));
                 }
             }

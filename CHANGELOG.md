@@ -9,7 +9,7 @@ Android phones: see and control the phone on the PC, and the PC on the phone.
 ### Added
 
 - An Android app, `parapar.apk`, for Android 10 and newer. It lists the PCs on the network and connects with the same PIN as a PC.
-- "Show phone on PC" opens the phone's screen in a window on the PC. Click to tap, drag to swipe, use the wheel to scroll, and type on the keyboard. Ctrl+V pastes the PC's text. The right button is Back, the middle one is Home, and the bar below the picture has Back, Home and Recents. The window follows when the phone is turned.
+- "Show on PC" opens the phone's screen in a window on the PC. Click to tap, drag to swipe, use the wheel to scroll, and type on the keyboard. Ctrl+V pastes the PC's text. The right button is Back, the middle one is Home, and the bar below the picture has Back, Home and Recents. The window follows when the phone is turned.
 - "Control PC" shows the main monitor of the PC on the phone. Tap to click, hold to right-click, drag to drag. Two fingers scroll, or zoom when they move apart. The keyboard button types in any language that the phone's keyboard has.
 - New page "Phone" with the steps, the connected phones and a switch that keeps phones out.
 

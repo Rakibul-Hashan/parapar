@@ -43,7 +43,7 @@ The Android app shows the phone on the PC, or the PC on the phone. It needs Andr
 1. Copy `parapar.apk` to the phone and open it. Android asks whether to allow apps from this source.
 2. Open Parapar on the PC and on the phone, both in the same network.
 3. On the phone, tap the PC and type the PIN that the PC shows.
-4. Tap **Show phone on PC** or **Control PC**.
+4. Tap **Show on PC** or **Control PC**.
 
 To control the phone from the PC, turn on **Parapar control** once: tap **Turn on** in the app, then choose it in
 the accessibility settings. If Android says "Restricted setting", tap **App info**, then the three dots at the
