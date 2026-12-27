@@ -1,6 +1,6 @@
 import type { NextConfig } from 'next'
 
-// GitHub Pages serves a project site below /<repository>. The workflow passes that path in.
+// Only for a host that serves the site below a path. On Vercel it is at the root.
 const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? ''
 
 const nextConfig: NextConfig = {

@@ -20,8 +20,8 @@ If the repository moves or a release file gets another name, change `src/config/
 
 ## Publishing
 
-`.github/workflows/website.yml` puts the site on GitHub Pages after each push that changes this folder or the changelog.
-It does nothing until Pages is on: **Settings > Pages > Source > GitHub Actions**.
+Vercel builds and publishes the site after every push to `main`. `vercel.json` in the root of the repository holds the
+build settings, so a new Vercel project needs none: import the repository, leave everything as it is and deploy.
 
 On another host, set the root folder to `website`, the command to `npm run build` and the output to `out`. The build
 reads the changelog one folder up, so that host has to check out the whole repository. Two settings, both optional:
@@ -29,7 +29,7 @@ reads the changelog one folder up, so that host has to check out the whole repos
 | Variable | For |
 | --- | --- |
 | `NEXT_PUBLIC_BASE_PATH` | A site below a path, such as `/parapar` |
-| `NEXT_PUBLIC_SITE_URL` | The full address, for link previews |
+| `NEXT_PUBLIC_SITE_URL` | The full address, for link previews. Vercel's own address is used without it |
 
 ## Recordings
 
