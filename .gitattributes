@@ -1,0 +1,4 @@
+* text=auto eol=lf
+*.bat text eol=crlf
+# The signature of the driver covers these files, so not one byte may change.
+assets/display-driver/** -text
