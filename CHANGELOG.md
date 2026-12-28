@@ -45,6 +45,7 @@ See and control the PC of a teammate on another Wi-Fi, and get in without asking
 - Access without asking is only for teammates who connected with a code or belong to your group, and never for strangers. The sign with the Stop button appears then as well. **Forget** ends it.
 - The PC must be on, awake and unlocked, with Parapar open. **Start with Windows** under General helps after a restart.
 - `parapar.exe` is about twice as large as before because of the internet part.
+- This is the first download since 0.6.0, so it also brings what is listed under 0.7.0: the Team page, and opening the phone from the PC. The phone part was tested in Android emulators, not on a real phone yet.
 - Tested between two simulated desktops (Wine), each behind its own simulated router, with a test server. Not tested yet with the public servers, a direct connection through two routers, or real PCs.
 
 ## [0.7.0] - 2026-12-28
