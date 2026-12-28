@@ -17,7 +17,7 @@ impl App {
         let (title, subtitle) = match page {
             Page::Extend => ("Extend", "Use the screen of another computer as a monitor of this one."),
             Page::Phones => ("Phone", "Show an Android phone on this PC, or control this PC from the phone."),
-            Page::Team => ("Team", "See and control the PC of a teammate on the same Wi-Fi, if they allow it."),
+            Page::Team => ("Team", "See and control the PC of a teammate, if they allow it."),
             Page::Switching => ("Switching", "How the pointer moves from one computer to another."),
             Page::Clipboard => ("Clipboard", "Copy on one computer, paste on another."),
             Page::Control => ("Mouse & display", "While you control another computer from this one."),

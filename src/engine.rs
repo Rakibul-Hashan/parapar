@@ -2,6 +2,7 @@
 //! The user interface only reads snapshots and calls the public methods.
 use crate::clipboard::{Assembler, Content, Prepared, Progress, Watcher};
 use crate::geometry::{Point, Screen};
+use crate::internet::{self, Internet};
 use crate::layout::{Layout, NodeId, Placement};
 use crate::net::{self, Announcement, Discovery, Handshake, Outbox, Receiver};
 use crate::pairing::{self, printable, Introduction, Joined, Offer};
@@ -22,7 +23,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 mod remote;
-pub use remote::{Dialog, Incoming, IncomingStage, Teammate};
+pub use remote::{Dialog, Incoming, IncomingStage, InternetStatus, Teammate};
 
 const MAX_CONNECTIONS: usize = 32;
 const TICK: Duration = Duration::from_millis(250);
@@ -62,6 +63,7 @@ pub struct Engine {
     /// Tells the user interface to redraw.
     changed: Box<dyn Fn() + Send + Sync>,
     connections: AtomicUsize,
+    internet: Mutex<remote::Reach>,
     started: Instant,
 }
 
@@ -234,6 +236,7 @@ pub struct Snapshot {
     pub dialog: Dialog,
     /// Whoever sees this computer, or asks to.
     pub incoming: Option<Incoming>,
+    pub internet: InternetStatus,
 }
 
 impl Scan {
@@ -358,6 +361,7 @@ impl Engine {
             downloads,
             changed,
             connections: AtomicUsize::new(0),
+            internet: Mutex::default(),
             started: Instant::now(),
         })
     }
@@ -472,6 +476,7 @@ impl Engine {
         current.accept_screens = edited.accept_screens;
         current.accept_phones = edited.accept_phones;
         current.accept_remote = edited.accept_remote;
+        current.internet = edited.internet;
         current.switching = edited.switching.clone();
         current.control = edited.control.clone();
         current.exchange = edited.exchange.clone();
@@ -565,6 +570,7 @@ impl Engine {
             team: state.team(),
             dialog: state.remote.dialog.clone(),
             incoming: state.remote.incoming(),
+            internet: state.remote.internet.clone(),
         }
     }
 
@@ -670,6 +676,7 @@ impl Engine {
             std::thread::sleep(TICK);
             self.share_clipboard();
             self.save_now();
+            self.follow_internet_setting();
             if pinged.elapsed() >= PING_INTERVAL {
                 pinged = Instant::now();
                 self.refresh_own_screen();
@@ -837,16 +844,17 @@ impl Engine {
                 std::thread::sleep(Duration::from_millis(50));
                 continue;
             };
-            if self.connections.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
-                self.connections.fetch_sub(1, Ordering::SeqCst);
-                continue;
-            }
             let engine = self.clone();
-            std::thread::spawn(move || {
-                let _ = engine.incoming(stream);
-                engine.connections.fetch_sub(1, Ordering::SeqCst);
-            });
+            std::thread::spawn(move || engine.count_connection(|| engine.incoming(stream)));
         }
+    }
+
+    /// Refuses connections beyond a limit that normal use never reaches.
+    fn count_connection(&self, serve: impl FnOnce() -> Result<()>) {
+        if self.connections.fetch_add(1, Ordering::SeqCst) < MAX_CONNECTIONS {
+            let _ = serve();
+        }
+        self.connections.fetch_sub(1, Ordering::SeqCst);
     }
 
     fn incoming(self: &Arc<Self>, mut stream: TcpStream) -> Result<()> {
@@ -857,7 +865,10 @@ impl Engine {
             PAIR_TAG => self.show_pin(stream),
             SCREEN_TAG => self.show_screen(stream),
             PHONE_TAG => self.serve_phone(stream),
-            REMOTE_TAG => self.serve_teammate(stream),
+            REMOTE_TAG => {
+                let from = stream.peer_addr()?.ip().to_string();
+                self.serve_teammate(stream, from)
+            }
             _ => bail!("unknown connection type"),
         }
     }

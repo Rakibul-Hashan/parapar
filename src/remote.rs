@@ -13,7 +13,7 @@ use spake2::{Ed25519Group, Identity, Password, Spake2};
 use std::net::TcpStream;
 use std::time::Duration;
 
-const VERSION: u16 = 1;
+const VERSION: u16 = 2;
 /// How long someone has to ask for the code and type it.
 const CODE_TIMEOUT: Duration = Duration::from_secs(180);
 
@@ -71,7 +71,7 @@ pub fn call(
     let hello = postcard::to_stdvec(&Hello { version: VERSION, id: me, name: name.into() })?;
     write_frame(&mut stream, &hello)?;
     // Older versions close the connection.
-    let reply = read_frame(&mut stream).context("Parapar 0.7 or newer is needed there")?;
+    let reply = read_frame(&mut stream).context("Parapar 0.8 or newer is needed there")?;
     let (them, tags) = match postcard::from_bytes(&reply)? {
         Reply::Welcome { hello, tags } => (hello, tags),
         Reply::Refused(reason) => bail!("{}", printable(&reason)),

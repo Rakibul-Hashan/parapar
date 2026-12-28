@@ -16,6 +16,7 @@ const ANSWER_TIMEOUT: Duration = Duration::from_secs(60);
 const DECLINE_COOLDOWN: Duration = Duration::from_secs(20);
 /// Copying in a large program can take a moment.
 const COPY_TIMEOUT: Duration = Duration::from_secs(2);
+const INTERNET_RETRY: Duration = Duration::from_secs(30);
 const CLIP_PART: usize = 15_000;
 const MAX_CLIP: usize = 4 * 1024 * 1024;
 const VK_C: u16 = 0x43;
@@ -35,6 +36,27 @@ pub(super) struct Remote {
     focus: Option<NodeId>,
     visitor: Option<Visitor>,
     declined_until: Option<Instant>,
+    pub(super) internet: InternetStatus,
+}
+
+/// The connection to other networks. It has a lock of its own, because
+/// starting and ending it takes time.
+#[derive(Default)]
+pub(super) struct Reach {
+    current: Option<Arc<Internet>>,
+    is_changing: bool,
+    /// Tries again later if it did not start.
+    failed: Option<Instant>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum InternetStatus {
+    #[default]
+    Off,
+    /// Not connected to a relay server yet, or not any more.
+    Connecting,
+    Online,
+    Failed(String),
 }
 
 struct Session {
@@ -46,6 +68,7 @@ struct Session {
 
 /// Someone who asks for access to this computer, or has it.
 struct Visitor {
+    id: NodeId,
     shown: Incoming,
     stream: Option<TcpStream>,
     outbox: Option<Outbox>,
@@ -91,8 +114,13 @@ pub struct Teammate {
     pub address: Option<String>,
     /// Parapar is open there.
     pub is_nearby: bool,
+    /// It can be reached from here over the internet.
+    pub is_on_internet: bool,
     /// No code is needed.
     pub is_known: bool,
+    /// None if it was never confirmed with a code, otherwise whether it gets
+    /// in without a question, and whether with mouse and keyboard.
+    pub always: Option<Option<bool>>,
     /// Whether its window is open, and whether that window controls it.
     pub session: Option<bool>,
 }
@@ -146,13 +174,17 @@ impl State {
         let session = |id| self.remote.sessions.get(&id).map(|session| session.control);
         let known = self.settings.teammates.iter().map(|mate| {
             let nearby = self.nearby.get(&mate.id);
+            let internet = mate.internet.clone().filter(|_| self.settings.internet);
             Teammate {
                 id: mate.id,
                 name: mate.name.clone(),
                 kind: self.kind_of(mate.id),
-                address: nearby.map(|n| n.address.to_string()).or_else(|| mate.address.clone()),
+                is_on_internet: internet.is_some(),
+                // The way inside the own network is the fastest.
+                address: nearby.map(|n| n.address.to_string()).or(internet).or_else(|| mate.address.clone()),
                 is_nearby: nearby.is_some(),
                 is_known: true,
+                always: Some(mate.always),
                 session: session(mate.id),
             }
         });
@@ -166,12 +198,14 @@ impl State {
             kind: nearby.announcement.kind,
             address: Some(nearby.address.to_string()),
             is_nearby: true,
+            is_on_internet: false,
             is_known: self.links.contains_key(id),
+            always: None,
             session: session(*id),
         });
         let mut team: Vec<Teammate> = known.chain(others).collect();
         team.sort_by(|a, b| {
-            let key = |mate: &Teammate| (!mate.is_nearby, !mate.is_known, mate.name.to_lowercase(), mate.id);
+            let key = |mate: &Teammate| (!mate.is_nearby, !mate.is_on_internet, !mate.is_known, mate.name.to_lowercase(), mate.id);
             key(a).cmp(&key(b))
         });
         team
@@ -193,8 +227,22 @@ impl State {
 
     fn remember(&mut self, id: NodeId, name: &str, key: remote::Key, address: Option<String>) {
         self.settings.teammates.retain(|mate| mate.id != id);
-        self.settings.teammates.push(settings::Teammate { id, name: name.into(), key: GroupKey(key), address });
+        let mate =
+            settings::Teammate { id, name: name.into(), key: GroupKey(key), address, internet: None, always: None };
+        self.settings.teammates.push(mate);
         self.unsaved = true;
+    }
+
+    /// Whether this is the key of these two computers, and not of the group.
+    fn is_own_key(&self, id: NodeId, key: &remote::Key) -> bool {
+        self.settings.teammates.iter().any(|mate| mate.id == id && mate.key.0 == *key)
+    }
+
+    fn change_teammate(&mut self, id: NodeId, change: impl FnOnce(&mut settings::Teammate)) {
+        if let Some(mate) = self.settings.teammates.iter_mut().find(|mate| mate.id == id) {
+            change(mate);
+            self.unsaved = true;
+        }
     }
 }
 
@@ -221,7 +269,7 @@ impl Engine {
         (self.changed)();
         let engine = self.clone();
         std::thread::spawn(move || {
-            let result = resolve(&address, port).and_then(|address| engine.ask(address, attempt));
+            let result = engine.reach(&address, port).and_then(|stream| engine.ask(stream, &address, attempt));
             let mut state = engine.lock();
             if state.remote.attempt == attempt {
                 state.remote.link = None;
@@ -291,8 +339,15 @@ impl Engine {
         Ok(())
     }
 
-    fn ask(&self, address: SocketAddr, attempt: u64) -> Result<Access> {
-        let mut stream = net::connect(address)?;
+    fn reach(&self, address: &str, port: u16) -> Result<TcpStream> {
+        if !internet::is_address(address) {
+            return net::connect(resolve(address, port)?);
+        }
+        let internet = self.internet.lock().unwrap().current.clone();
+        internet.context("internet access is switched off here")?.connect(address)
+    }
+
+    fn ask(&self, mut stream: TcpStream, address: &str, attempt: u64) -> Result<Access> {
         let state = self.lock();
         let (me, own_name) = (state.settings.id, state.settings.name.clone());
         drop(state);
@@ -300,6 +355,7 @@ impl Engine {
         self.lock().remote.link = Some(stream.try_clone()?);
         let (introduced, key) = remote::call(stream, me, &own_name, |id| self.lock().keys_for(id))?;
         let (id, needs_code) = (introduced.id, key.is_none());
+        let is_new = key.is_none_or(|key| !self.lock().is_own_key(id, &key));
         ensure!(!self.lock().remote.sessions.contains_key(&id), "its window is open already");
         let trusted = if needs_code { None } else { self.lock().trusted_name(id) };
         let name = trusted.unwrap_or_else(|| introduced.name.clone());
@@ -316,13 +372,16 @@ impl Engine {
         let answer = (|| {
             self.show_dialog(attempt, Dialog::Waiting { name: name.clone() })?;
             outbox.keep_alive();
+            self.tell_internet_address(&outbox);
             loop {
                 match receiver.receive()? {
                     Message::Ping(sent) => outbox.send(Message::Pong(sent)),
                     Message::Pong(_) => {}
-                    Message::Remote(RemoteMessage::Key(key)) if needs_code => {
-                        self.lock().remember(id, &name, key, Some(address.to_string()));
+                    Message::Remote(RemoteMessage::Key(key)) if is_new => {
+                        let address = Some(address.to_owned()).filter(|address| !internet::is_address(address));
+                        self.lock().remember(id, &name, key, address);
                     }
+                    Message::Remote(RemoteMessage::Internet(address)) => self.keep_internet_address(id, address),
                     Message::Remote(RemoteMessage::Accept { control, monitors }) => return Ok((control, monitors)),
                     Message::ScreenRefuse(reason) => bail!("{}", printable(&reason)),
                     _ => bail!("unexpected message"),
@@ -419,31 +478,47 @@ struct Access {
 
 impl Engine {
     /// The decision of the person at this computer: None declines, otherwise
-    /// whether the visitor may use the mouse and keyboard.
-    pub fn answer_visitor(&self, control: Option<bool>) {
+    /// whether the visitor may use the mouse and keyboard. With `always`, they
+    /// are not asked again about this teammate.
+    pub fn answer_visitor(&self, control: Option<bool>, always: bool) {
         let mut state = self.lock();
         let Some(visitor) = &mut state.remote.visitor else { return };
+        let id = visitor.id;
         if let (Some(answer), Some(outbox)) = (visitor.answer.take(), &visitor.outbox) {
             let _ = answer.send(control);
             // The reply to this wakes the thread that waits for the answer.
             outbox.send(Message::Ping(0));
+            if always && control.is_some() {
+                state.change_teammate(id, |mate| mate.always = control);
+            }
         }
+    }
+
+    /// Lets a teammate in without asking, or asks again from now on.
+    pub fn set_always(&self, id: NodeId, always: Option<bool>) {
+        self.lock().change_teammate(id, |mate| mate.always = always);
+        (self.changed)();
     }
 
     /// Ends the visit, whatever stage it is in.
     pub fn end_visitor(&self) {
-        let state = self.lock();
+        let mut state = self.lock();
         let Some(visitor) = &state.remote.visitor else { return };
+        // Whoever gets in without a question must not be back at once.
+        let is_active = matches!(visitor.shown.stage, IncomingStage::Active { .. });
         if let Some(outbox) = &visitor.outbox {
             outbox.send(Message::ScreenRefuse("it was ended there".into()));
             outbox.close();
         } else if let Some(stream) = &visitor.stream {
             let _ = stream.shutdown(std::net::Shutdown::Both);
         }
+        if is_active {
+            state.remote.declined_until = Some(Instant::now() + DECLINE_COOLDOWN);
+        }
     }
 
-    pub(super) fn serve_teammate(self: &Arc<Self>, stream: TcpStream) -> Result<()> {
-        let address = stream.peer_addr()?.ip().to_string();
+    /// `address` says where they come from.
+    pub(super) fn serve_teammate(self: &Arc<Self>, stream: TcpStream, address: String) -> Result<()> {
         let caller = Caller::read(stream)?;
         let mut state = self.lock();
         let is_past = |until: Option<Instant>| until.is_none_or(|until| until <= Instant::now());
@@ -465,7 +540,7 @@ impl Engine {
             return caller.refuse(reason);
         }
         let shown = Incoming { name: caller.name.clone(), address, stage: IncomingStage::Connecting };
-        state.remote.visitor = Some(Visitor { shown, stream: None, outbox: None, answer: None });
+        state.remote.visitor = Some(Visitor { id: caller.id, shown, stream: None, outbox: None, answer: None });
         drop(state);
         let result = self.receive_visitor(caller);
         self.lock().remote.visitor = None;
@@ -489,24 +564,27 @@ impl Engine {
         let (introduced, key) = caller.welcome(me, &own_name, &keys)?;
         let (id, stream) = (introduced.id, introduced.stream()?);
         self.change_visitor(|visitor| visitor.stream = Some(stream));
+        let name = introduced.name.clone();
+        let is_new = key.is_none_or(|key| !self.lock().is_own_key(id, &key));
         let (receiver, outbox) = if let Some(key) = key {
             let connection = introduced.connect(&key, Handshake::Responder)?;
             // Proved only now.
             self.change_visitor(|visitor| visitor.shown.name = trusted.unwrap_or_else(|| visitor.shown.name.clone()));
             connection
         } else {
-            let name = introduced.name.clone();
             let code = pairing::new_pin();
             self.change_visitor(|visitor| visitor.shown.stage = IncomingStage::ShowCode(code.clone()));
             let connection = introduced.connect_showing(&code);
             self.count_failures(connection.is_ok());
-            let (receiver, outbox) = connection?;
+            connection?
+        };
+        if is_new {
             let key = random();
             outbox.send(Message::Remote(RemoteMessage::Key(key)));
             self.lock().remember(id, &name, key, None);
-            (receiver, outbox)
-        };
-        let result = self.host(receiver, &outbox);
+        }
+        self.tell_internet_address(&outbox);
+        let result = self.host(receiver, &outbox, id);
         outbox.close();
         result
     }
@@ -521,21 +599,29 @@ impl Engine {
         }
     }
 
-    fn host(self: &Arc<Self>, mut receiver: Receiver, outbox: &Outbox) -> Result<()> {
+    /// `id` has proved with the key of these two computers who it is.
+    fn host(self: &Arc<Self>, mut receiver: Receiver, outbox: &Outbox, id: NodeId) -> Result<()> {
+        let always = self.lock().settings.teammates.iter().find(|mate| mate.id == id).and_then(|mate| mate.always);
         let (sender, answer) = mpsc::sync_channel(1);
         let mut name = String::new();
         self.change_visitor(|visitor| {
             visitor.outbox = Some(outbox.clone());
             visitor.answer = Some(sender);
-            visitor.shown.stage = IncomingStage::Asking;
+            if always.is_none() {
+                visitor.shown.stage = IncomingStage::Asking;
+            }
             name.clone_from(&visitor.shown.name);
         });
         outbox.keep_alive();
         let asked = Instant::now();
         let control = loop {
+            if let Some(control) = always {
+                break control;
+            }
             match receiver.receive()? {
                 Message::Ping(sent) => outbox.send(Message::Pong(sent)),
                 Message::Pong(_) => {}
+                Message::Remote(RemoteMessage::Internet(address)) => self.keep_internet_address(id, address),
                 _ => bail!("unexpected message"),
             }
             match answer.try_recv() {
@@ -562,10 +648,10 @@ impl Engine {
         self.change_visitor(|visitor| visitor.shown.stage = IncomingStage::Active { control });
         let monitors = self.platform.screen().map_or(1, |screen| screen.monitors.len().clamp(1, 255));
         outbox.send(Message::Remote(RemoteMessage::Accept { control, monitors: monitors as u8 }));
-        self.share_screen(receiver, outbox, control)
+        self.share_screen(receiver, outbox, id, control)
     }
 
-    fn share_screen(self: &Arc<Self>, receiver: Receiver, outbox: &Outbox, control: bool) -> Result<()> {
+    fn share_screen(self: &Arc<Self>, receiver: Receiver, outbox: &Outbox, id: NodeId, control: bool) -> Result<()> {
         let wanted = AtomicUsize::new(0);
         let (first, origin) = self.platform.open_monitor(0)?;
         let origin = Mutex::new(origin);
@@ -579,14 +665,10 @@ impl Engine {
             // Moved in, so that the thread above ends with it.
             let copied = copied;
             projector::send(&mut capture, receiver, outbox, &AtomicBool::new(false), |message| {
-                if let Message::Remote(RemoteMessage::Monitor(number)) = message {
-                    wanted.store(number.into(), Ordering::SeqCst);
-                    return true;
-                }
-                if !control {
-                    return false;
-                }
                 match message {
+                    Message::Remote(RemoteMessage::Monitor(number)) => wanted.store(number.into(), Ordering::SeqCst),
+                    Message::Remote(RemoteMessage::Internet(address)) => self.keep_internet_address(id, address),
+                    _ if !control => return false,
                     Message::Move(Point { x, y }) => {
                         let origin = *origin.lock().unwrap();
                         let (x, y) = (x.saturating_add(origin.x), y.saturating_add(origin.y));
@@ -628,6 +710,90 @@ impl Engine {
                     Err(RecvTimeoutError::Disconnected) => return,
                 }
             }
+        }
+    }
+
+    // ----- Other networks -----
+
+    /// Connects to the internet or leaves it, as the settings say.
+    pub(super) fn follow_internet_setting(self: &Arc<Self>) {
+        let (is_wanted, key) = {
+            let state = self.lock();
+            (state.settings.internet, state.settings.internet_key.clone())
+        };
+        let mut reach = self.internet.lock().unwrap();
+        let status = match &reach.current {
+            Some(internet) if internet.is_online() => InternetStatus::Online,
+            Some(_) => InternetStatus::Connecting,
+            None => InternetStatus::Off,
+        };
+        let has_waited = reach.failed.is_none_or(|at| at.elapsed() > INTERNET_RETRY);
+        if is_wanted == reach.current.is_some() {
+            drop(reach);
+            return self.show_internet(status);
+        }
+        if reach.is_changing || is_wanted && !has_waited {
+            return;
+        }
+        reach.is_changing = true;
+        let old = reach.current.take();
+        drop(reach);
+        self.show_internet(if is_wanted { InternetStatus::Connecting } else { InternetStatus::Off });
+        let engine = self.clone();
+        std::thread::spawn(move || {
+            // Ending it takes a moment, unless a session still uses it.
+            drop(old);
+            let started = is_wanted.then(|| {
+                let visited = Arc::downgrade(&engine);
+                Internet::start(&key, move |stream| {
+                    let Some(engine) = visited.upgrade() else { return };
+                    engine.count_connection(|| engine.serve_from_internet(stream));
+                })
+            });
+            let mut reach = engine.internet.lock().unwrap();
+            reach.is_changing = false;
+            reach.failed = None;
+            match started {
+                Some(Ok(internet)) => reach.current = Some(Arc::new(internet)),
+                Some(Err(error)) => {
+                    reach.failed = Some(Instant::now());
+                    drop(reach);
+                    engine.show_internet(InternetStatus::Failed(format!("{error:#}")));
+                }
+                None => {}
+            }
+        });
+    }
+
+    fn show_internet(&self, status: InternetStatus) {
+        let mut state = self.lock();
+        if state.remote.internet != status {
+            state.remote.internet = status;
+            drop(state);
+            (self.changed)();
+        }
+    }
+
+    /// Only requests of teammates come from other networks, nothing else.
+    fn serve_from_internet(self: &Arc<Self>, mut stream: TcpStream) -> Result<()> {
+        stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+        stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+        ensure!(net::read_frame(&mut stream)? == REMOTE_TAG, "unknown connection type");
+        self.serve_teammate(stream, "the internet".into())
+    }
+
+    /// So that teammates who met in one network find each other from anywhere.
+    fn tell_internet_address(&self, outbox: &Outbox) {
+        let state = self.lock();
+        if state.settings.internet {
+            let address = internet::address(&state.settings.internet_key);
+            outbox.send(Message::Remote(RemoteMessage::Internet(address)));
+        }
+    }
+
+    fn keep_internet_address(&self, id: NodeId, address: String) {
+        if internet::is_address(&address) {
+            self.lock().change_teammate(id, |mate| mate.internet = Some(address));
         }
     }
 

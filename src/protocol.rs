@@ -109,6 +109,8 @@ pub enum RemoteMessage {
     Accept { control: bool, monitors: u8 },
     /// Show this monitor from now on.
     Monitor(u8),
+    /// Where the sender can be reached from other networks.
+    Internet(String),
     /// Text for the clipboard; long text takes several messages.
     Clip { text: String, last: bool },
 }

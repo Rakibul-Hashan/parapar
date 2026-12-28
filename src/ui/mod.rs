@@ -181,6 +181,9 @@ struct App {
     canvas: computers::Canvas,
     address: String,
     visit_address: String,
+    /// When the internet address was copied.
+    copied: Option<Instant>,
+    allow_always: bool,
     pin: String,
     confirm_leave: bool,
     /// Set while the display driver is being installed or removed.
@@ -211,6 +214,8 @@ impl App {
             canvas: computers::Canvas::default(),
             address: String::new(),
             visit_address: String::new(),
+            copied: None,
+            allow_always: false,
             pin: String::new(),
             confirm_leave: false,
             driver_change: None,

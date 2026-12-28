@@ -77,11 +77,17 @@ pub struct Settings {
     pub layout: Layout,
     /// Others on the network may ask to see and control this computer.
     pub accept_remote: bool,
+    /// Teammates on other networks can reach this computer, with the help of
+    /// public relay servers.
+    pub internet: bool,
+    /// The secret behind the internet address of this computer.
+    pub internet_key: GroupKey,
     /// Computers that have proved with a code who they are.
     pub teammates: Vec<Teammate>,
 }
 
-/// Allows nothing by itself: the person at the computer is asked every time.
+/// Allows nothing by itself: the person at the computer is asked, unless they
+/// have turned that off for this teammate.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Teammate {
     pub id: NodeId,
@@ -90,6 +96,13 @@ pub struct Teammate {
     pub key: GroupKey,
     /// Where it was last, for networks that block discovery.
     pub address: Option<String>,
+    /// The same for other networks.
+    #[serde(default)]
+    pub internet: Option<String>,
+    /// Lets them in without asking. The value says whether they may use the
+    /// mouse and keyboard, or only watch.
+    #[serde(default)]
+    pub always: Option<bool>,
 }
 
 impl Default for Switching {
@@ -138,6 +151,8 @@ impl Default for Settings {
             exchange: Exchange::default(),
             layout: Layout::default(),
             accept_remote: true,
+            internet: false,
+            internet_key: GroupKey(random()),
             teammates: Vec::new(),
         }
     }
@@ -238,7 +253,7 @@ mod tests {
         let mut settings = Settings::default();
         let monitor = Rect { left: -10, top: 0, right: 100, bottom: 100 };
         settings.layout.upsert(settings.id, "pc", &Screen { monitors: vec![monitor] });
-        let teammate = Teammate { id: 7, name: "mate".into(), key: GroupKey([9; 32]), address: None };
+        let teammate = Teammate { id: 7, name: "mate".into(), key: GroupKey([9; 32]), address: None, internet: None, always: Some(true) };
         settings.teammates.push(teammate);
         settings.save(&path).unwrap();
         assert_eq!(Settings::load(&path), settings);

@@ -113,6 +113,10 @@ pub fn explain(reason: &str) -> String {
         "The PIN did not match. Connect again to get a new one.".into()
     } else if reason.starts_with("the code is not correct") {
         "The code did not match. Connect again to get a new one.".into()
+    } else if reason.starts_with("cannot be found on the internet") {
+        "That computer did not answer. Check that it is on, that Parapar is open there and that Internet access is \
+         turned on under Team."
+            .into()
     } else if reason.starts_with("cannot reach") {
         "That computer did not answer. Check that Parapar is open there and that Windows Firewall allows it on \
          private networks."

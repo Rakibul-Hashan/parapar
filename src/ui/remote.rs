@@ -3,14 +3,15 @@ use super::shapes;
 use super::theme::{bold, bold_font, icon, icon_font, Palette};
 use super::{devices, pairing, widgets, App};
 use eframe::egui::{self, vec2, Align2, Color32, Margin, RichText, Sense, Spinner, TextEdit, Ui};
-use parapar::engine::{Dialog, Incoming, IncomingStage, Snapshot, Teammate};
+use parapar::engine::{Dialog, Incoming, IncomingStage, InternetStatus, Snapshot, Teammate};
+use parapar::internet;
 
 impl App {
     pub fn team_page(&mut self, ui: &mut Ui, snapshot: &Snapshot, palette: &Palette) {
         widgets::card(ui, palette, |ui| {
             if snapshot.team.is_empty() {
-                let detail = "Teammates appear here when Parapar 0.7 is open on their computer and both are on the \
-                              same Wi-Fi or network.";
+                let detail = "Teammates on the same Wi-Fi appear here when Parapar 0.8 is open on their computer. For \
+                              others, turn on Internet access below.";
                 widgets::row(ui, "Nobody found yet", detail, palette, |_| ());
             }
             for (index, mate) in snapshot.team.iter().enumerate() {
@@ -20,20 +21,30 @@ impl App {
                 self.teammate_row(ui, mate, palette);
             }
         });
+        widgets::card(ui, palette, |ui| self.internet_rows(ui, snapshot, palette));
+        let confirmed: Vec<_> = snapshot.team.iter().filter_map(|mate| Some((mate, mate.always?))).collect();
+        if !confirmed.is_empty() {
+            widgets::card(ui, palette, |ui| {
+                for (index, (mate, always)) in confirmed.into_iter().enumerate() {
+                    if index > 0 {
+                        widgets::divider(ui, palette);
+                    }
+                    self.always_row(ui, mate, always, palette);
+                }
+            });
+        }
         widgets::card(ui, palette, |ui| {
-            let detail = "Others on this network can ask to see or control this computer. You decide every time, \
-                          and can stop it at any moment.";
+            let detail = "Others can ask to see or control this computer. Turn this off to let nobody in, not even \
+                          those who need no question.";
             widgets::toggle_row(ui, "Let teammates ask", detail, &mut self.settings.accept_remote, palette);
             widgets::divider(ui, palette);
-            let detail = "Type the IP address of a teammate who is not in the list.";
+            let detail = "Paste the internet address that your teammate sent you, or type an IP address.";
             widgets::row(ui, "Connect by address", detail, palette, |ui| self.visit_field(ui, palette));
         });
         widgets::card(ui, palette, |ui| {
-            let detail = "The first time, your teammate tells you a code. After that they only have to click Allow.";
+            let detail = "The first time, your teammate tells you a code. After that they only click Allow, or let you \
+                          in without being asked.";
             widgets::row(ui, "How it works", detail, palette, |_| ());
-            widgets::divider(ui, palette);
-            let detail = "The two computers talk to each other directly and encrypted. Nothing goes over the internet.";
-            widgets::row(ui, "No server", detail, palette, |_| ());
             widgets::divider(ui, palette);
             let detail = "Click into it to type there. Text you copy with Ctrl+C there can be pasted here, and the \
                           other way round.";
@@ -41,12 +52,53 @@ impl App {
         });
     }
 
+    fn internet_rows(&mut self, ui: &mut Ui, snapshot: &Snapshot, palette: &Palette) {
+        let detail = "For teammates on another Wi-Fi. Both of you turn this on. The free public servers of iroh.computer \
+                      help the two computers find each other. They see the IP addresses, never your screen or keys.";
+        widgets::toggle_row(ui, "Internet access", detail, &mut self.settings.internet, palette);
+        if !self.settings.internet {
+            return;
+        }
+        widgets::divider(ui, palette);
+        let address = internet::address(&self.settings.internet_key);
+        let detail = match &snapshot.internet {
+            InternetStatus::Online => "Send it to your teammate. They paste it under Connect by address.".to_owned(),
+            InternetStatus::Failed(reason) => format!("Not available: {reason}. Trying again."),
+            InternetStatus::Off | InternetStatus::Connecting => "Connecting to the internet…".to_owned(),
+        };
+        widgets::row(ui, "Your internet address", &detail, palette, |ui| {
+            let is_copied = self.copied.is_some_and(|at| at.elapsed().as_secs() < 3);
+            let label = if is_copied { "Copied" } else { "Copy" };
+            if ui.add(widgets::primary(label, palette)).on_hover_text(&address).clicked() {
+                ui.copy_text(address.clone());
+                self.copied = Some(std::time::Instant::now());
+            }
+            let color = if snapshot.internet == InternetStatus::Online { palette.good } else { palette.muted };
+            widgets::dot(ui, color);
+        });
+    }
+
+    /// Whether a teammate gets into this computer without a question.
+    fn always_row(&self, ui: &mut Ui, mate: &Teammate, always: Option<bool>, palette: &Palette) {
+        let detail = match always {
+            None => "You are asked every time.",
+            Some(true) => "Can use this computer at any time, also while nobody is here.",
+            Some(false) => "Can watch this screen at any time, also while nobody is here.",
+        };
+        let mut is_on = always.is_some();
+        let label = format!("Let {} in without asking", mate.name);
+        widgets::toggle_row(ui, &label, detail, &mut is_on, palette);
+        if is_on != always.is_some() {
+            self.engine.set_always(mate.id, is_on.then_some(true));
+        }
+    }
+
     fn visit_field(&mut self, ui: &mut Ui, palette: &Palette) {
         let ready = !self.visit_address.trim().is_empty();
         let label = "Ask for access to this address";
         let clicked = widgets::round_button(ui, icon::ARROW, label, ready, palette).clicked();
         let field = TextEdit::singleline(&mut self.visit_address)
-            .hint_text("192.168.…")
+            .hint_text("Address")
             .background_color(palette.field)
             .margin(Margin::symmetric(14, 8))
             .desired_width(150.0);
@@ -65,7 +117,7 @@ impl App {
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             let (tile, _) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::hover());
-            let color = if mate.is_nearby {
+            let color = if mate.is_nearby || mate.is_on_internet {
                 shapes::gradient(ui.painter(), tile, 12.0, &shapes::CORAL, palette);
                 Color32::WHITE
             } else {
@@ -79,12 +131,13 @@ impl App {
                 ui.spacing_mut().item_spacing.y = 1.0;
                 ui.add_space(2.0);
                 ui.add(egui::Label::new(bold(&mate.name, 16.0)).truncate());
-                let detail = match (mate.session, mate.is_nearby, mate.is_known) {
-                    (Some(true), ..) => "You control it",
-                    (Some(false), ..) => "You see it",
-                    (None, false, _) => "Not found on this network",
-                    (None, true, true) => "Ready",
-                    (None, true, false) => "Needs a code the first time",
+                let detail = match mate.session {
+                    Some(true) => "You control it",
+                    Some(false) => "You see it",
+                    None if mate.is_nearby && mate.is_known => "On this network",
+                    None if mate.is_nearby => "Needs a code the first time",
+                    None if mate.is_on_internet => "Over the internet",
+                    None => "Not found on this network",
                 };
                 ui.label(RichText::new(detail).size(13.5).color(palette.muted));
             });
@@ -134,12 +187,14 @@ impl App {
                 return modal(context, "visitor", palette, |ui| self.visitor_dialog(ui, incoming, palette));
             }
         }
+        // The choice is made anew for every request.
+        self.allow_always = false;
         if snapshot.dialog != Dialog::Idle {
             modal(context, "visit", palette, |ui| self.visit_dialog(ui, &snapshot.dialog, palette));
         }
     }
 
-    fn visitor_dialog(&self, ui: &mut Ui, incoming: &Incoming, palette: &Palette) {
+    fn visitor_dialog(&mut self, ui: &mut Ui, incoming: &Incoming, palette: &Palette) {
         let Incoming { name, address, stage } = incoming;
         let note = |ui: &mut Ui, text: &str| ui.label(RichText::new(text).size(13.5).color(palette.muted));
         if let IncomingStage::ShowCode(code) = stage {
@@ -156,22 +211,30 @@ impl App {
                     self.engine.end_visitor();
                 }
             });
+            self.allow_always = false;
             return;
         }
         ui.label(bold(format!("Let {name} in?"), 22.0));
         let text = "They will see everything on this screen until one of you stops. A sign with a Stop button stays at \
                     the top of the screen.";
         ui.label(RichText::new(text).color(palette.muted));
+        ui.horizontal(|ui| {
+            widgets::toggle(ui, &mut self.allow_always, "Do not ask again", palette);
+            ui.label(format!("Do not ask again for {name}"));
+        });
+        if self.allow_always {
+            note(ui, "They can then connect at any time, also while nobody is here. Change it on the Team page.");
+        }
         ui.add_space(4.0);
         let wide = vec2(ui.available_width(), 40.0);
         if ui.add_sized(wide, widgets::primary("Allow mouse and keyboard", palette)).clicked() {
-            self.engine.answer_visitor(Some(true));
+            self.engine.answer_visitor(Some(true), std::mem::take(&mut self.allow_always));
         }
         if ui.add_sized(wide, egui::Button::new("Only let them watch")).clicked() {
-            self.engine.answer_visitor(Some(false));
+            self.engine.answer_visitor(Some(false), std::mem::take(&mut self.allow_always));
         }
         if ui.add_sized(wide, egui::Button::new("Refuse")).clicked() {
-            self.engine.answer_visitor(None);
+            self.engine.answer_visitor(None, std::mem::take(&mut self.allow_always));
         }
         note(ui, &format!("From {address}"));
     }
