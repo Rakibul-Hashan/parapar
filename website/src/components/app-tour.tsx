@@ -80,9 +80,9 @@ const PAGES = [
     id: 'new',
     label: 'What’s new',
     points: [
-      'Looks for a new version once a day',
-      'Update now downloads it, checks it and restarts Parapar',
-      'Nothing is installed without that click',
+      'Finds and installs new versions by itself',
+      'Accepts only versions with the right signature',
+      'The restart waits until nobody uses the PC',
       'Every change of every version, also without internet',
     ],
   },

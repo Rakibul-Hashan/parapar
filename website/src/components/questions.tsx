@@ -21,7 +21,7 @@ const QUESTIONS = [
   {
     question: 'How do I get updates?',
     answer:
-      'On the PC, Parapar tells you when there is a new version, and Update now installs it. On the phone, download the app here again and open it. Your devices stay connected.',
+      'Parapar installs new versions by itself, on the PC while nobody uses it. On the phone, tap Update automatically in the app once; before Android 12, the phone asks each time. Every version is signed, and Parapar refuses any other. Your devices stay connected. Coming from version 0.8 or older? Click Update now on the PC, and download the phone app here once more.',
   },
   {
     question: 'Does it work with a Mac, Linux or an iPhone?',
@@ -31,7 +31,7 @@ const QUESTIONS = [
   {
     question: 'Does anything leave my network?',
     answer:
-      'Your mouse, keyboard, clipboard and screens go directly from device to device, encrypted with the Noise protocol. There is no account and no server in between. Once a day Parapar asks GitHub whether there is a new version, without sending anything about you. You can turn that off.',
+      'Your mouse, keyboard, clipboard and screens go directly from device to device, encrypted with the Noise protocol. There is no account and no server in between. Every few hours Parapar asks GitHub whether there is a new version, without sending anything about you. You can turn that off.',
   },
   {
     question: 'What does not work?',
