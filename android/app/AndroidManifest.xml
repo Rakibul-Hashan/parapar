@@ -13,6 +13,12 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- control:begin -->
+    <!-- For PCs that open the phone: notices a new address, and hears them while the phone sleeps. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.TURN_SCREEN_ON" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- control:end -->
 
     <!-- The key of the group must not end up in a backup. -->
     <application
@@ -49,6 +55,13 @@
             android:foregroundServiceType="mediaProjection" />
 
         <!-- control:begin -->
+        <activity
+            android:name=".ConsentActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@style/Consent" />
+
         <!-- Only the system can bind to it, because of the permission.
              build.sh leaves this out of the normal app: Google Play Protect refuses
              to install downloaded apps that declare an accessibility service. -->

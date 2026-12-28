@@ -2,6 +2,7 @@
 use crate::layout::{Layout, NodeId};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
 pub const DEFAULT_PORT: u16 = 47810;
@@ -53,6 +54,30 @@ pub struct Exchange {
     pub max_megabytes: u32,
 }
 
+/// A phone whose owner has allowed the computers of the group to open it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnownPhone {
+    #[serde(with = "hexadecimal")]
+    pub id: NodeId,
+    pub name: String,
+    /// Where it was the last time.
+    pub address: IpAddr,
+    pub port: u16,
+}
+
+/// Phones use all 64 bits, and TOML integers are signed.
+mod hexadecimal {
+    use serde::{de::Error, Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(id: &u64, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&format!("{id:016x}"))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
+        u64::from_str_radix(&String::deserialize(deserializer)?, 16).map_err(D::Error::custom)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -71,6 +96,8 @@ pub struct Settings {
     pub accept_screens: bool,
     /// Phones of the group may see and control this computer.
     pub accept_phones: bool,
+    /// Phones that can be opened from here.
+    pub phones: Vec<KnownPhone>,
     pub switching: Switching,
     pub control: Control,
     pub exchange: Exchange,
@@ -118,6 +145,7 @@ impl Default for Settings {
             find_updates: true,
             accept_screens: true,
             accept_phones: true,
+            phones: Vec::new(),
             switching: Switching::default(),
             control: Control::default(),
             exchange: Exchange::default(),
@@ -221,6 +249,8 @@ mod tests {
         let mut settings = Settings::default();
         let monitor = Rect { left: -10, top: 0, right: 100, bottom: 100 };
         settings.layout.upsert(settings.id, "pc", &Screen { monitors: vec![monitor] });
+        let address = IpAddr::from([192, 168, 0, 7]);
+        settings.phones.push(KnownPhone { id: u64::MAX - 1, name: "Pixel".into(), address, port: 47811 });
         settings.save(&path).unwrap();
         assert_eq!(Settings::load(&path), settings);
 

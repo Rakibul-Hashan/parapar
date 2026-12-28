@@ -8,13 +8,12 @@ import android.content.ComponentName;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.media.projection.MediaProjectionConfig;
-import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.provider.Settings;
 import android.text.InputFilter;
 import android.text.InputType;
@@ -31,6 +30,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import app.parapar.link.Announcement;
+import app.parapar.link.Knock;
 import app.parapar.link.Pairing;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -68,9 +68,12 @@ public final class MainActivity extends Activity {
     private TextView problem;
     private LinearLayout pcs;
     private TextView controlText;
-    /** These two stay null in the app without the control service. */
+    /** These stay null in the app without the control service. */
     private TextView restrictedText;
     private LinearLayout controlButtons;
+    /** Null in that app too, and before Android 11. */
+    private TextView openText;
+    private TextView openButton;
     /** What the list shows, to leave it alone while nothing changes. */
     private String shownPcs;
     private AlertDialog dialog;
@@ -243,7 +246,37 @@ public final class MainActivity extends Activity {
             }
         }), ui.place(0, WRAP, 1, 0));
         card.addView(controlButtons, ui.place(FILL, WRAP, 0, 14));
+        if (Build.VERSION.SDK_INT >= 30) {
+            openText = ui.text("", 14.5f, R.color.muted);
+            card.addView(openText, ui.place(FILL, WRAP, 0, 14));
+            openButton = ui.button(R.string.open_allow, true, new Runnable() {
+                @Override
+                public void run() {
+                    changeOpening();
+                }
+            });
+            card.addView(openButton, ui.place(FILL, WRAP, 0, 12));
+        }
         return card;
+    }
+
+    private void changeOpening() {
+        ControlService service = ControlService.current();
+        if (service == null) {
+            return;
+        }
+        boolean opens = !store.opensFromPcs();
+        service.setOpensFromPcs(opens);
+        PowerManager power = getSystemService(PowerManager.class);
+        if (opens && !power.isIgnoringBatteryOptimizations(getPackageName())) {
+            // A sleeping phone does not hear the PC otherwise.
+            startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.fromParts("package", getPackageName(), null)));
+        }
+        if (opens && Build.VERSION.SDK_INT >= 33 && shouldAskForNotifications()) {
+            requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, ASK_NOTIFICATIONS);
+        }
+        update();
     }
 
     /** The normal app leaves the service out, see build.sh. */
@@ -305,6 +338,14 @@ public final class MainActivity extends Activity {
         boolean canBeRestricted = Build.VERSION.SDK_INT >= 33;
         restrictedText.setVisibility(canControl || !canBeRestricted ? View.GONE : View.VISIBLE);
         controlButtons.setVisibility(canControl ? View.GONE : View.VISIBLE);
+        if (openButton != null) {
+            boolean canOpen = canControl && store.key() != null;
+            boolean opens = store.opensFromPcs();
+            openText.setVisibility(canOpen ? View.VISIBLE : View.GONE);
+            openButton.setVisibility(canOpen ? View.VISIBLE : View.GONE);
+            openText.setText(opens ? R.string.open_on : R.string.open_off);
+            openButton.setText(opens ? R.string.open_stop : R.string.open_allow);
+        }
     }
 
     private void showProblem(String text) {
@@ -386,7 +427,11 @@ public final class MainActivity extends Activity {
         Ui.onClick(forget, new Runnable() {
             @Override
             public void run() {
+                Waiting.tellPcs(MainActivity.this, 0);
                 store.forgetAll();
+                if (ControlService.current() != null) {
+                    ControlService.current().updateWaiting();
+                }
                 update();
             }
         });
@@ -447,12 +492,7 @@ public final class MainActivity extends Activity {
     }
 
     private void askForConsent() {
-        MediaProjectionManager manager = getSystemService(MediaProjectionManager.class);
-        // A single app could not be controlled: touches are positions on the whole screen.
-        Intent question = Build.VERSION.SDK_INT >= 34
-                ? manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
-                : manager.createScreenCaptureIntent();
-        startActivityForResult(question, ASK_SCREEN);
+        startActivityForResult(ConsentActivity.question(this), ASK_SCREEN);
     }
 
     @Override
@@ -552,6 +592,9 @@ public final class MainActivity extends Activity {
                         @Override
                         public void run() {
                             store.join(pc, key);
+                            if (store.opensFromPcs()) {
+                                Waiting.tellPcs(MainActivity.this, Knock.PORT);
+                            }
                             update();
                         }
                     });

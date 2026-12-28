@@ -3,6 +3,7 @@ package app.parapar;
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.InputMethod;
 import android.annotation.TargetApi;
+import android.app.KeyguardManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.InputType;
@@ -31,6 +32,8 @@ public final class ControlService extends AccessibilityService {
     private static ControlService current;
 
     private Gestures gestures;
+    /** Null before Android 11, which cannot show the lock screen to a PC. */
+    private Waiting waiting;
 
     /** Null while the user has not turned the service on. Main thread only. */
     static ControlService current() {
@@ -41,10 +44,20 @@ public final class ControlService extends AccessibilityService {
     protected void onServiceConnected() {
         gestures = new Gestures(this);
         current = this;
+        if (Build.VERSION.SDK_INT >= 30) {
+            waiting = new Waiting(this);
+            waiting.update();
+        }
     }
 
     @Override
     public void onDestroy() {
+        if (waiting != null) {
+            waiting.stop();
+        }
+        if (RemoteSession.current() != null) {
+            RemoteSession.current().end(null);
+        }
         current = null;
         super.onDestroy();
     }
@@ -57,6 +70,22 @@ public final class ControlService extends AccessibilityService {
     @Override
     public void onInterrupt() {
         // There is no feedback to interrupt.
+    }
+
+    /** Lets the PCs open this phone from now on, or not any more. Tells them, too. */
+    void setOpensFromPcs(boolean opens) {
+        new Store(this).setOpensFromPcs(opens);
+        waiting.update();
+        if (!opens) {
+            Waiting.tellPcs(this, 0);
+        }
+    }
+
+    /** After the group of PCs has changed. */
+    void updateWaiting() {
+        if (waiting != null) {
+            waiting.update();
+        }
     }
 
     /** Positions are in pixels of this screen. */
@@ -99,10 +128,54 @@ public final class ControlService extends AccessibilityService {
     // ----- Typing -----
 
     private void type(String text) {
+        if (isOnLockScreen() && typeOnKeypad(text)) {
+            return;
+        }
         if (Build.VERSION.SDK_INT >= 33 && typeAsKeyboard(text)) {
             return;
         }
         replaceSelection(text, 0);
+    }
+
+    private boolean isOnLockScreen() {
+        return getSystemService(KeyguardManager.class).isKeyguardLocked();
+    }
+
+    /**
+     * Presses the digits of the lock screen, which Android can hide from the
+     * picture. False if there is no keypad, for example because it asks for a password.
+     */
+    private boolean typeOnKeypad(String digits) {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null || findFocus(AccessibilityNodeInfo.FOCUS_INPUT) != null || !digits.matches("[0-9]+")) {
+            return false;
+        }
+        for (char digit : digits.toCharArray()) {
+            AccessibilityNodeInfo key = findKey(root, String.valueOf(digit));
+            if (key == null) {
+                return false;
+            }
+            key.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+        }
+        return true;
+    }
+
+    private static AccessibilityNodeInfo findKey(AccessibilityNodeInfo node, String digit) {
+        if (node.isClickable() && (isLabel(node.getText(), digit) || isLabel(node.getContentDescription(), digit))) {
+            return node;
+        }
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            AccessibilityNodeInfo found = child == null ? null : findKey(child, digit);
+            if (found != null) {
+                return found;
+            }
+        }
+        return null;
+    }
+
+    private static boolean isLabel(CharSequence label, String digit) {
+        return label != null && label.toString().equals(digit);
     }
 
     private void pressKey(int windowsCode) {

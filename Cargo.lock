@@ -1947,6 +1947,7 @@ dependencies = [
  "anyhow",
  "eframe",
  "getrandom 0.3.4",
+ "hmac 0.12.1",
  "hostname",
  "if-addrs",
  "image",

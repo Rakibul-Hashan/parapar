@@ -8,6 +8,8 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.UncheckedIOException;
 import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import javax.imageio.IIOImage;
@@ -54,6 +56,9 @@ public final class Check {
                 case "show":
                     start(address, () -> new ScreenSender(connection, new Colors(), Check::jpeg, Check::input)
                             .run(ID, "Pixel"));
+                    break;
+                case "wait":
+                    waitForPc(address, words[1].equals("busy"));
                     break;
                 case "control":
                     start(address, () -> ScreenReceiver.run(connection, ID, "Pixel", new Screen()));
@@ -107,6 +112,29 @@ public final class Check {
                 session.run();
             } catch (IOException error) {
                 say("ended " + (error instanceof Refusal ? error.getMessage() : "without a reason"));
+            }
+        }).start();
+    }
+
+    /** Waits for the PC and tells it where. */
+    private static void waitForPc(InetSocketAddress address, boolean isBusy) throws IOException {
+        ServerSocket server = new ServerSocket(0);
+        try (Connection tell = Connection.open(address, "PHONE")) {
+            tell.secure(key);
+            tell.send(Message.waits(ID, "Pixel", server.getLocalPort()));
+            Refusal.expectAcceptance(tell);
+        }
+        say("waiting " + server.getLocalPort());
+        new Thread(() -> {
+            while (true) {
+                try (Socket caller = server.accept()) {
+                    Knock.answer(caller, key, ID, (name, host, port) -> {
+                        say("opened by " + name + " " + host + " " + (port == address.getPort()));
+                        return isBusy ? Knock.BUSY : Knock.OPENING;
+                    });
+                } catch (IOException error) {
+                    say("refused " + error.getMessage());
+                }
             }
         }).start();
     }

@@ -24,6 +24,7 @@ public final class Message {
     private static final int CONTROLS = 24;
     public static final int TEXT = 25;
     public static final int PHONE_BUTTON = 26;
+    private static final int WAITS = 27;
 
     public static final int LEFT = 0;
     public static final int RIGHT = 1;
@@ -134,6 +135,11 @@ public final class Message {
 
     public static byte[] controls(long id, String name) {
         return start(CONTROLS).number(VERSION).number(id).text(name).done();
+    }
+
+    /** `port` is where this phone waits for the PCs, or zero if it does not any more. */
+    public static byte[] waits(long id, String name, int port) {
+        return start(WAITS).number(VERSION).number(id).text(name).number(port).done();
     }
 
     public static byte[] size(int width, int height) {

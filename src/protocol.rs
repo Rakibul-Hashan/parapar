@@ -94,6 +94,11 @@ pub enum Message {
     /// Text as it was typed, whatever keyboard it came from.
     Text(String),
     PhoneButton(PhoneButton),
+
+    // Added in 0.7.0.
+    /// First message: this computer may ask the phone to show its screen, on
+    /// this port. Zero takes that back. Nothing follows but the answer.
+    PhoneWaits { version: u16, id: NodeId, name: String, port: u16 },
 }
 
 /// The picture of the pointer, as rows of blue, green, red, opacity. Colours
