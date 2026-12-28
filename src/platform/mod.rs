@@ -71,6 +71,31 @@ pub enum WindowEvent {
     Input(Message),
 }
 
+/// What happens in the window that shows the computer of a teammate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RemoteEvent {
+    Closed,
+    /// Whether the keyboard belongs to the window.
+    Focus(bool),
+    Key { key: Key, down: bool },
+    /// Pointer input or text, in the pixels of the picture.
+    Input(Message),
+    /// The user wants to see this monitor.
+    Monitor(u8),
+}
+
+/// What the window for a teammate's computer needs to know.
+#[derive(Debug, Clone)]
+pub struct RemoteView {
+    pub title: String,
+    /// False if input is not allowed.
+    pub control: bool,
+    pub monitors: u8,
+}
+
+/// A sign on the screen while someone else sees it. It disappears on drop.
+pub trait Notice {}
+
 /// A window with a picture. It closes on drop.
 pub trait Viewer {
     /// Draws these parts of the picture again, or all of it if empty.
@@ -127,4 +152,16 @@ pub trait Platform: Send + Sync {
     ) -> Result<Box<dyn Viewer>>;
     /// Covers the main monitor. `closed` is called if the user closes it.
     fn open_viewer(&self, stage: Arc<Mutex<Stage>>, closed: Box<dyn Fn() + Send>) -> Result<Box<dyn Viewer>>;
+
+    /// Captures one of the monitors in `screen`, and tells where it begins.
+    fn open_monitor(&self, number: usize) -> Result<(Box<dyn Capture>, Point)>;
+    /// Opens a normal window for the computer of a teammate.
+    fn open_remote_window(
+        &self,
+        stage: Arc<Mutex<Stage>>,
+        view: RemoteView,
+        events: Box<dyn Fn(RemoteEvent) + Send>,
+    ) -> Result<Box<dyn Viewer>>;
+    /// Shows `text` above all windows, with a button that calls `stop`.
+    fn open_notice(&self, text: &str, stop: Box<dyn Fn() + Send>) -> Result<Box<dyn Notice>>;
 }

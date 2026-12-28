@@ -9,6 +9,7 @@ pub mod pairing;
 pub mod platform;
 pub mod projector;
 pub mod protocol;
+pub mod remote;
 pub mod router;
 pub mod scan;
 pub mod settings;

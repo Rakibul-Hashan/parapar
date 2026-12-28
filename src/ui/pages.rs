@@ -3,7 +3,7 @@ use super::shapes::{self, Art, Gradient};
 use super::theme::{self, Palette};
 use super::{system, widgets, App, Page};
 use eframe::egui::{self, vec2, Margin, Rect, RichText, TextEdit, Ui, UiBuilder};
-use parapar::engine::Snapshot;
+use parapar::engine::{Incoming, IncomingStage, Snapshot};
 use parapar::platform::Projection;
 use parapar::settings::{Modifier, Theme};
 
@@ -17,6 +17,7 @@ impl App {
         let (title, subtitle) = match page {
             Page::Extend => ("Extend", "Use the screen of another computer as a monitor of this one."),
             Page::Phones => ("Phone", "Show an Android phone on this PC, or control this PC from the phone."),
+            Page::Team => ("Team", "See and control the PC of a teammate on the same Wi-Fi, if they allow it."),
             Page::Switching => ("Switching", "How the pointer moves from one computer to another."),
             Page::Clipboard => ("Clipboard", "Copy on one computer, paste on another."),
             Page::Control => ("Mouse & display", "While you control another computer from this one."),
@@ -34,6 +35,7 @@ impl App {
                 match page {
                     Page::Extend => self.extend_page(ui, snapshot, palette),
                     Page::Phones => self.phones_page(ui, snapshot, palette),
+                    Page::Team => self.team_page(ui, snapshot, palette),
                     Page::Switching => self.switching_page(ui, palette),
                     Page::Clipboard => self.clipboard_page(ui, palette),
                     Page::Control => self.control_page(ui, palette),
@@ -73,6 +75,18 @@ impl App {
                     _ => "Several phones are connected",
                 };
                 ("Now", text.into(), &shapes::TEAL, Art::Chain)
+            }
+            Page::Team => {
+                let open = snapshot.team.iter().filter(|mate| mate.session.is_some()).count();
+                let text = match (&snapshot.incoming, open) {
+                    (Some(Incoming { name, stage: IncomingStage::Active { .. }, .. }), _) => {
+                        format!("{name} sees this computer")
+                    }
+                    (_, 0) => "Nobody sees this computer".into(),
+                    (_, 1) => "You are connected to one teammate".into(),
+                    (_, count) => format!("You are connected to {count} teammates"),
+                };
+                ("Now", text, &shapes::CORAL, Art::Chain)
             }
             Page::Switching => {
                 let key = match s.switching.modifier {

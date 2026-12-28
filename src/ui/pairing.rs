@@ -59,6 +59,16 @@ impl App {
 
     fn enter_pin(&mut self, ui: &mut Ui, name: &str, palette: &Palette) {
         ui.label(bold(format!("Enter the PIN shown on {name}"), 22.0));
+        match self.pin_field(ui, palette) {
+            Some(Some(pin)) => self.engine.enter_pin(pin),
+            Some(None) => self.engine.dismiss_pairing(),
+            None => {}
+        }
+    }
+
+    /// Six digits and two buttons. Returns the digits when they are complete
+    /// and confirmed, and Some(None) if the user cancels.
+    pub fn pin_field(&mut self, ui: &mut Ui, palette: &Palette) -> Option<Option<String>> {
         let field = TextEdit::singleline(&mut self.pin)
             .font(bold_font(38.0))
             .align(Align2::CENTER_CENTER)
@@ -69,15 +79,17 @@ impl App {
         self.pin.retain(|c| c.is_ascii_digit());
         self.pin.truncate(6);
         let ready = self.pin.len() == 6;
+        let mut result = None;
         button_row(ui, |ui| {
             let clicked = ui.add_enabled(ready, widgets::primary("Connect", palette)).clicked();
             if ready && (clicked || ui.input(|input| input.key_pressed(egui::Key::Enter))) {
-                self.engine.enter_pin(std::mem::take(&mut self.pin));
+                result = Some(Some(std::mem::take(&mut self.pin)));
             }
             if ui.button("Cancel").clicked() {
-                self.engine.dismiss_pairing();
+                result = Some(None);
             }
         });
+        result
     }
 
     fn close_button(&self, ui: &mut Ui, label: &str) {
@@ -90,15 +102,17 @@ impl App {
 }
 
 /// Buttons on the right, without claiming all the height that is left.
-fn button_row(ui: &mut Ui, buttons: impl FnOnce(&mut Ui)) {
+pub fn button_row(ui: &mut Ui, buttons: impl FnOnce(&mut Ui)) {
     let size = vec2(ui.available_width(), 34.0);
     ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), buttons);
 }
 
 /// Adds what to do about it to the most common failures.
-fn explain(reason: &str) -> String {
+pub fn explain(reason: &str) -> String {
     if reason.starts_with("the PIN is not correct") {
         "The PIN did not match. Connect again to get a new one.".into()
+    } else if reason.starts_with("the code is not correct") {
+        "The code did not match. Connect again to get a new one.".into()
     } else if reason.starts_with("cannot reach") {
         "That computer did not answer. Check that Parapar is open there and that Windows Firewall allows it on \
          private networks."

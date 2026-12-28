@@ -1,5 +1,8 @@
 //! Windows input capture, injection and clipboard.
-use super::{Capture, ExtraMonitors, InputEvent, Platform, PointerCommand, Projection, Viewer, WindowEvent};
+use super::{
+    Capture, ExtraMonitors, InputEvent, Notice, Platform, PointerCommand, Projection, RemoteEvent, RemoteView, Viewer,
+    WindowEvent,
+};
 use crate::clipboard::{Content, Format};
 use crate::geometry::{Point, Rect, Screen};
 use crate::protocol::{Button, Key, Message};
@@ -34,7 +37,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 mod capture;
 pub mod http;
 pub mod monitor;
+mod notice;
 mod phone;
+mod remote;
 mod viewer;
 
 const CF_DIB: u32 = 8;
@@ -479,6 +484,26 @@ impl Platform for WindowsPlatform {
         let result = unsafe { GetBestRoute(target, 0, &mut route) };
         let gateway = Ipv4Addr::from(route.dwForwardNextHop.to_ne_bytes());
         (result == NO_ERROR && !gateway.is_unspecified()).then_some(gateway)
+    }
+
+    fn open_monitor(&self, number: usize) -> Result<(Box<dyn Capture>, Point)> {
+        // In the order of `screen`.
+        let mut monitors = monitors().into_iter().filter(|(_, name)| !monitor::is_in_use(name));
+        let (area, name) = monitors.nth(number).context("there is no such monitor")?;
+        Ok((Box::new(capture::ScreenCapture::new(name, None)?), Point { x: area.left, y: area.top }))
+    }
+
+    fn open_remote_window(
+        &self,
+        stage: Arc<Mutex<Stage>>,
+        view: RemoteView,
+        events: Box<dyn Fn(RemoteEvent) + Send>,
+    ) -> Result<Box<dyn Viewer>> {
+        Ok(Box::new(remote::RemoteWindow::open(stage, view, events)?))
+    }
+
+    fn open_notice(&self, text: &str, stop: Box<dyn Fn() + Send>) -> Result<Box<dyn Notice>> {
+        Ok(Box::new(notice::Sign::open(text, stop)?))
     }
 }
 

@@ -5,6 +5,7 @@ mod extend;
 mod pairing;
 mod phones;
 mod pages;
+mod remote;
 mod shapes;
 mod theme;
 mod tray;
@@ -14,7 +15,7 @@ mod widgets;
 use anyhow::{anyhow, Context as _, Result};
 use eframe::egui::{self, vec2, Align, ColorImage, Frame, Layout, Margin, Rect, RichText, Sense, TextureHandle, TextureOptions, Ui, UiBuilder, ViewportCommand};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use parapar::engine::{Engine, Pairing, PhoneUse, Snapshot};
+use parapar::engine::{Engine, IncomingStage, Pairing, PhoneUse, Snapshot};
 use parapar::platform::windows::{self as system, MainWindow, SingleInstance, WindowsPlatform};
 use parapar::settings::Settings;
 use parapar::platform::ExtraMonitors;
@@ -128,9 +129,12 @@ impl Shell {
     /// Runs on any thread, including the input hook, so it must be quick.
     fn engine_changed(&self) {
         self.context.request_repaint();
-        // Someone is waiting for the PIN; it is useless in a hidden window.
-        let engine = self.engine.upgrade();
-        if engine.is_some_and(|engine| matches!(engine.snapshot().pairing, Pairing::ShowPin { .. })) {
+        let Some(snapshot) = self.engine.upgrade().map(|engine| engine.snapshot()) else { return };
+        // Someone is waiting for the PIN or an answer; both are useless in a hidden window.
+        let is_asked = snapshot.incoming.is_some_and(|incoming| {
+            matches!(incoming.stage, IncomingStage::ShowCode(_) | IncomingStage::Asking)
+        });
+        if is_asked || matches!(snapshot.pairing, Pairing::ShowPin { .. }) {
             self.window.show();
         }
     }
@@ -141,6 +145,7 @@ enum Page {
     Computers,
     Extend,
     Phones,
+    Team,
     Switching,
     Clipboard,
     Control,
@@ -149,10 +154,11 @@ enum Page {
 }
 
 impl Page {
-    const TABS: [(Page, &'static str); 7] = [
+    const TABS: [(Page, &'static str); 8] = [
         (Page::Computers, "Computers"),
         (Page::Extend, "Extend"),
         (Page::Phones, "Phone"),
+        (Page::Team, "Team"),
         (Page::Switching, "Switching"),
         (Page::Clipboard, "Clipboard"),
         (Page::Control, "Mouse & display"),
@@ -174,6 +180,7 @@ struct App {
     starts_with_windows: bool,
     canvas: computers::Canvas,
     address: String,
+    visit_address: String,
     pin: String,
     confirm_leave: bool,
     /// Set while the display driver is being installed or removed.
@@ -203,6 +210,7 @@ impl App {
             starts_with_windows: system::starts_with_windows(),
             canvas: computers::Canvas::default(),
             address: String::new(),
+            visit_address: String::new(),
             pin: String::new(),
             confirm_leave: false,
             driver_change: None,
@@ -261,6 +269,7 @@ impl App {
         for (_, name, _) in snapshot.phones.iter().filter(|(.., purpose)| *purpose == PhoneUse::Controls) {
             widgets::banner(ui, &format!("{name} is controlling this computer"), palette.good, palette);
         }
+        self.visitor_banner(ui, snapshot, palette);
         self.update_banner(ui, palette);
         if let Some((sending, name, progress)) = &snapshot.transfer {
             widgets::transfer(ui, *sending, name, *progress, palette);
@@ -308,6 +317,7 @@ impl eframe::App for App {
             },
         );
         self.pairing_dialog(&context, &snapshot, &palette);
+        self.remote_dialogs(&context, &snapshot, &palette);
 
         if self.settings != self.applied {
             self.engine.update_settings(&self.settings);

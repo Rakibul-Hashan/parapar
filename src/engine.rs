@@ -21,6 +21,9 @@ use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+mod remote;
+pub use remote::{Dialog, Incoming, IncomingStage, Teammate};
+
 const MAX_CONNECTIONS: usize = 32;
 const TICK: Duration = Duration::from_millis(250);
 const PING_INTERVAL: Duration = Duration::from_secs(1);
@@ -43,6 +46,7 @@ const PAIR_TAG: &[u8] = b"PAIR";
 const VK_ESCAPE: u16 = 0x1B;
 const SCREEN_TAG: &[u8] = b"SCREEN";
 const PHONE_TAG: &[u8] = b"PHONE";
+const REMOTE_TAG: &[u8] = b"REMOTE";
 /// Phones that can be connected at the same time.
 const MAX_PHONES: usize = 4;
 /// Wrong PINs allowed before pairing requests are refused for a while.
@@ -84,6 +88,7 @@ struct State {
     showing: Option<Showing>,
     /// Connections from phones, by a number of their own.
     phones: HashMap<u64, Phone>,
+    remote: remote::Remote,
 }
 
 struct Phone {
@@ -223,6 +228,12 @@ pub struct Snapshot {
     pub pairing: Pairing,
     pub network_error: Option<String>,
     pub notice: Option<String>,
+    /// Computers of others on the network and those that were used before.
+    pub team: Vec<Teammate>,
+    /// The attempt to reach one of them.
+    pub dialog: Dialog,
+    /// Whoever sees this computer, or asks to.
+    pub incoming: Option<Incoming>,
 }
 
 impl Scan {
@@ -341,6 +352,7 @@ impl Engine {
                 projections: HashMap::new(),
                 showing: None,
                 phones: HashMap::new(),
+                remote: remote::Remote::default(),
             }),
             path,
             downloads,
@@ -394,6 +406,11 @@ impl Engine {
         if is_escape && state.router.controlling().is_none() {
             if let Some(showing) = &state.showing {
                 showing.end();
+                return true;
+            }
+        }
+        if let InputEvent::Key { key, down } = event {
+            if state.router.controlling().is_none() && state.remote.key(key, down) {
                 return true;
             }
         }
@@ -454,6 +471,7 @@ impl Engine {
         current.find_updates = edited.find_updates;
         current.accept_screens = edited.accept_screens;
         current.accept_phones = edited.accept_phones;
+        current.accept_remote = edited.accept_remote;
         current.switching = edited.switching.clone();
         current.control = edited.control.clone();
         current.exchange = edited.exchange.clone();
@@ -544,6 +562,9 @@ impl Engine {
                 .as_ref()
                 .filter(|(at, _)| at.elapsed() < Duration::from_secs(8))
                 .map(|(_, text)| text.clone()),
+            team: state.team(),
+            dialog: state.remote.dialog.clone(),
+            incoming: state.remote.incoming(),
         }
     }
 
@@ -684,7 +705,8 @@ impl Engine {
             || state.controlled_by.is_some()
             || state.showing.is_some()
             || !state.projections.is_empty()
-            || !state.phones.is_empty();
+            || !state.phones.is_empty()
+            || state.remote.is_in_use();
         let scan = &mut state.scan;
         if !is_wanted {
             scan.found.clear();
@@ -835,6 +857,7 @@ impl Engine {
             PAIR_TAG => self.show_pin(stream),
             SCREEN_TAG => self.show_screen(stream),
             PHONE_TAG => self.serve_phone(stream),
+            REMOTE_TAG => self.serve_teammate(stream),
             _ => bail!("unknown connection type"),
         }
     }
@@ -1134,7 +1157,7 @@ impl Engine {
         let closed = Box::new(move || engine.stop_showing());
         let result = self.platform.open_viewer(stage.clone(), closed).and_then(|viewer| {
             outbox.send(Message::ScreenAccept);
-            projector::show(receiver, outbox, &stage, &*viewer)
+            projector::show(receiver, outbox, &stage, &*viewer, |_| false)
         });
         self.lock().showing = None;
         (self.changed)();
@@ -1204,7 +1227,7 @@ impl Engine {
         });
         let window = self.platform.open_phone_window(stage.clone(), name, events)?;
         outbox.send(Message::ScreenAccept);
-        projector::show(receiver, outbox, &stage, &*window)
+        projector::show(receiver, outbox, &stage, &*window, |_| false)
     }
 
     fn obey_phone(&self, receiver: Receiver, outbox: &Outbox) -> Result<()> {
