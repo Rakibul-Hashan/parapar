@@ -430,6 +430,9 @@ public final class ScreenService extends Service {
                     if (control == null || STATE.pc == null) {
                         return;
                     }
+                    if (RemoteSession.current() != null) {
+                        RemoteSession.current().waitForUser();
+                    }
                     if (message.type == Message.MOVE) {
                         // From the picture to the whole screen.
                         Point full = Display.size(context);

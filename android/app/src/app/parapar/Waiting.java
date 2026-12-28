@@ -195,7 +195,10 @@ final class Waiting {
     }
 
     /** Nobody should have to remember that this is on. */
-    private void showNotification() {
+    void showNotification() {
+        if (socket == null) {
+            return;
+        }
         NotificationManager manager = service.getSystemService(NotificationManager.class);
         manager.createNotificationChannel(new NotificationChannel(
                 CHANNEL, service.getString(R.string.waiting_channel), NotificationManager.IMPORTANCE_LOW));

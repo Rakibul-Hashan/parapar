@@ -4,10 +4,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [0.7.0] - 2026-12-28
 
-See and control the PC of a teammate on the same Wi-Fi.
+See and control the PC of a teammate on the same Wi-Fi, and open your phone from the PC without fetching it.
 
 ### Added
 
+- **Open** on the Phone page starts your Android phone from the PC. It wakes the phone and shows it in a window. You unlock it with the PC's mouse and keyboard, answer Android's screen question there too, and then use the phone as before.
+- For that, turn on **Let my PCs open this phone** once in the Android app with control (`Parapar-Android-Control.apk`, Android 11 or newer). It is off at first. While it is on, the phone shows a notification with **Turn off**.
 - The **Team** page lists every PC with Parapar on the network. **Connect** opens the other PC in a window, with mouse and keyboard, without a server and without joining your group of computers.
 - The first time, your teammate tells you a six-digit code. After that they only click Allow. They are asked every time, and choose between mouse and keyboard, or only watching.
 - While someone is connected, a sign with a Stop button stays at the top of the shared screen.
@@ -20,6 +22,10 @@ See and control the PC of a teammate on the same Wi-Fi.
 - Both PCs need version 0.7. It works inside one network, not over the internet.
 - The login screen, UAC prompts and programs that run as administrator cannot be controlled, unless Parapar runs as administrator there.
 - Tested between two simulated desktops (Wine), not on real PCs yet. The choice of monitor was only tested without real monitors.
+- Only PCs that joined with the PIN can open the phone, and only on the same network. The phone's power button ends it. A phone that was locked is locked again when the window closes, or after two minutes without anyone using it at the lock screen.
+- After a restart, the phone has to be unlocked once by hand. Android starts no downloaded app like this one before that.
+- Android 16 hides the PIN page from the PC. Parapar shows a hint there, with dots to draw a pattern over. Typing the PIN works as well.
+- Opening the phone was tested in Android 14 and Android 16 emulators, not on a real phone yet.
 
 ## [0.6.0] - 2026-12-27
 

@@ -37,6 +37,8 @@
     <string name="turn_off">Turn off</string>
     <string name="waiting_channel">Waiting for your PCs</string>
     <string name="waiting_notification">Your PCs can open this phone</string>
+    <string name="lock_hint">Android hides this page from the PC.\n\nType the PIN or password of the phone on the PC keyboard, then press Enter.</string>
+    <string name="lock_hint_pattern">Android hides this page from the PC.\n\nDraw your pattern over these dots.</string>
     <string name="not_unlocked">%1$s opened this phone, but it was not unlocked.</string>
     <string name="consent_refused">The screen was not shown, because Android’s question was not answered with yes.</string>
 

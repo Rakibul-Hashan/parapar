@@ -1,7 +1,7 @@
 package app.parapar;
 
+import android.accessibilityservice.AccessibilityService;
 import android.annotation.TargetApi;
-import android.app.KeyguardManager;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -24,8 +24,11 @@ import java.io.IOException;
 @TargetApi(30)
 final class RemoteSession {
     private static final long CHECK_INTERVAL = 400;
-    /** Long enough to type a password, and not for ever on a screen that nobody unlocks. */
+    /** How long the screen stays on when nobody at the PC unlocks it. */
     private static final long LONGEST_WAIT = 120_000;
+
+    private static final int PIN_ATTEMPTS = 3;
+    private static final long PIN_DELAY = 1000;
 
     private static RemoteSession current;
 
@@ -37,7 +40,9 @@ final class RemoteSession {
     private volatile Connection connection;
     /** Null until the owner has agreed. */
     private ScreenService shower;
+    private int pinAttempts;
     private boolean isAsked;
+    private boolean wasLocked;
     private boolean isEnded;
 
     private final Runnable askWhenUnlocked = new Runnable() {
@@ -46,13 +51,11 @@ final class RemoteSession {
             if (isEnded || isAsked) {
                 return;
             }
-            if (service.getSystemService(KeyguardManager.class).isKeyguardLocked()) {
-                main.postDelayed(this, CHECK_INTERVAL);
-                return;
+            boolean isLocked = service.isOnLockScreen();
+            if (!isLocked) {
+                openActivity();
             }
-            isAsked = true;
-            service.startActivity(new Intent(service, ConsentActivity.class)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION));
+            main.postDelayed(this, isLocked ? CHECK_INTERVAL : PIN_DELAY);
         }
     };
     private final Runnable giveUp = new Runnable() {
@@ -106,8 +109,40 @@ final class RemoteSession {
         ScreenService.STATE.set(pc.name, false, null);
         ScreenService.notify(service, pc.name);
         connect();
+        wasLocked = service.isOnLockScreen();
+        if (wasLocked) {
+            askForPin();
+        }
         main.post(askWhenUnlocked);
+        waitForUser();
+    }
+
+    /** Starts to count again, because somebody at the PC does something. */
+    void waitForUser() {
+        main.removeCallbacks(giveUp);
         main.postDelayed(giveUp, LONGEST_WAIT);
+    }
+
+    /**
+     * Skips the swipe before the PIN. Android refuses that while the screen is still
+     * switching on, so there are a few attempts. Swiping works at any time, too.
+     */
+    void askForPin() {
+        if (pinAttempts++ < PIN_ATTEMPTS) {
+            main.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    if (!isEnded && service.isOnLockScreen()) {
+                        openActivity();
+                    }
+                }
+            }, PIN_DELAY);
+        }
+    }
+
+    private void openActivity() {
+        service.startActivity(new Intent(service, ConsentActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION));
     }
 
     private void connect() {
@@ -141,6 +176,13 @@ final class RemoteSession {
         }.start();
     }
 
+    /** True once, for the activity that asks Android's question. */
+    boolean takeQuestion() {
+        boolean isFirst = !isAsked;
+        isAsked = true;
+        return isFirst;
+    }
+
     /** From now on the PC sees this instead of single screenshots. */
     void show(Picture picture, ScreenService shower) {
         this.picture = picture;
@@ -171,6 +213,10 @@ final class RemoteSession {
         ScreenService.removeNotification(service);
         if (shower != null) {
             shower.end(problem);
+        }
+        if (wasLocked && service.getSystemService(PowerManager.class).isInteractive()) {
+            // The phone lies somewhere, and must not stay open for whoever finds it.
+            service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN);
         }
     }
 

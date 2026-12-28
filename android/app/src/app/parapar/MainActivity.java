@@ -43,6 +43,7 @@ public final class MainActivity extends Activity {
     private static final int WRAP = LinearLayout.LayoutParams.WRAP_CONTENT;
     private static final int ASK_SCREEN = 1;
     private static final int ASK_NOTIFICATIONS = 2;
+    private static final int ASK_NOTIFICATIONS_TO_OPEN = 3;
     private static final int PIN_LENGTH = 6;
     private static final long REFRESH = 2000;
     private static final String DOWNLOADS = "https://github.com/Rakibul-Hashan/parapar/releases/latest";
@@ -267,16 +268,20 @@ public final class MainActivity extends Activity {
         }
         boolean opens = !store.opensFromPcs();
         service.setOpensFromPcs(opens);
-        PowerManager power = getSystemService(PowerManager.class);
-        if (opens && !power.isIgnoringBatteryOptimizations(getPackageName())) {
-            // A sleeping phone does not hear the PC otherwise.
+        update();
+        if (opens && needsNotifications()) {
+            requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, ASK_NOTIFICATIONS_TO_OPEN);
+        } else if (opens) {
+            askToListenWhileAsleep();
+        }
+    }
+
+    /** A sleeping phone does not hear the PC otherwise. */
+    private void askToListenWhileAsleep() {
+        if (!getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName())) {
             startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
                     Uri.fromParts("package", getPackageName(), null)));
         }
-        if (opens && Build.VERSION.SDK_INT >= 33 && shouldAskForNotifications()) {
-            requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, ASK_NOTIFICATIONS);
-        }
-        update();
     }
 
     /** The normal app leaves the service out, see build.sh. */
@@ -467,9 +472,7 @@ public final class MainActivity extends Activity {
     private void askForScreen(Store.Pc pc) {
         showProblem("");
         target = pc;
-        if (Build.VERSION.SDK_INT >= 33
-                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                && shouldAskForNotifications()) {
+        if (needsNotifications()) {
             // The notification has a button that stops it. It works without, too.
             requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, ASK_NOTIFICATIONS);
         } else {
@@ -478,7 +481,11 @@ public final class MainActivity extends Activity {
     }
 
     /** Once is enough. */
-    private boolean shouldAskForNotifications() {
+    private boolean needsNotifications() {
+        if (Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                == PackageManager.PERMISSION_GRANTED) {
+            return false;
+        }
         boolean isFirst = !getPreferences(MODE_PRIVATE).getBoolean("asked", false);
         getPreferences(MODE_PRIVATE).edit().putBoolean("asked", true).apply();
         return isFirst;
@@ -488,6 +495,11 @@ public final class MainActivity extends Activity {
     public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
         if (request == ASK_NOTIFICATIONS && target != null) {
             askForConsent();
+        } else if (request == ASK_NOTIFICATIONS_TO_OPEN) {
+            if (ControlService.current() != null) {
+                ControlService.current().showWaiting();
+            }
+            askToListenWhileAsleep();
         }
     }
 

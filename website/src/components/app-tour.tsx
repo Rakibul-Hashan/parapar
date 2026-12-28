@@ -32,6 +32,7 @@ const PAGES = [
     points: [
       'Android phone in a window on the PC, without any security setting',
       'With the control version of the app: click and type on the phone, paste with Ctrl+V',
+      'Open the phone from the PC while it lies in another room, after one setting on the phone',
       'The PC’s desktop on the phone, with touch gestures and the phone’s keyboard',
       'One switch keeps phones out',
     ],

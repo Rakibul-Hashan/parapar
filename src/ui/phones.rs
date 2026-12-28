@@ -7,7 +7,7 @@ use parapar::engine::{PhoneUse, Snapshot};
 use parapar::layout::NodeId;
 
 const STEPS: [(&str, &str); 4] = [
-    ("1.  Install the app on the phone", "Open the download page on an Android phone (version 10 or newer) and choose Parapar-Android.apk."),
+    ("1.  Install the app on the phone", "Open the download page on an Android phone (version 10 or newer) and choose Parapar-Android.apk. To control the phone from here, choose Parapar-Android-Control.apk."),
     ("2.  Use the same Wi-Fi", "The app lists every PC on the network that has Parapar open."),
     ("3.  Tap this PC and type the PIN", "The PIN appears here. This is needed only once."),
     ("4.  Choose what to do", "“Show on PC” opens a window here. “Control PC” shows this desktop on the phone."),
@@ -54,6 +54,11 @@ impl App {
             let detail = "Seeing the phone needs no special permission. To click and type on it, install \
                           Parapar-Android-Control.apk and turn on “Parapar control” in the app.";
             widgets::row(ui, "Control the phone from here", detail, palette, |_| ());
+            widgets::divider(ui, palette);
+            let detail = "In that app, tap “Let my PCs open this phone” once. The phone then appears at the top of this \
+                          page. Open switches its screen on, you unlock it with its PIN from here, and agree when \
+                          Android asks about the screen. After a restart, unlock it once by hand. Needs Android 11.";
+            widgets::row(ui, "Open it without fetching it", detail, palette, |_| ());
             widgets::divider(ui, palette);
             let detail = "Click is a tap, and the wheel scrolls. The right button is Back, the middle one is Home. \
                           Type on the keyboard, and paste with Ctrl+V.";

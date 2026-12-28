@@ -11,15 +11,18 @@ import android.view.KeyEvent;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.inputmethod.EditorInfo;
+import app.parapar.link.Knock;
 import app.parapar.link.Message;
 
 /** Does on this phone what the user does in the window on the PC. */
 public final class ControlService extends AccessibilityService {
+    private static final int VK_BACK = 0x08;
+    private static final int VK_RETURN = 0x0D;
     /** Windows codes of the keys that the PC sends, and what they are on Android. */
     private static final int[][] KEYS = {
-        {0x08, KeyEvent.KEYCODE_DEL},
+        {VK_BACK, KeyEvent.KEYCODE_DEL},
         {0x09, KeyEvent.KEYCODE_TAB},
-        {0x0D, KeyEvent.KEYCODE_ENTER},
+        {VK_RETURN, KeyEvent.KEYCODE_ENTER},
         {0x23, KeyEvent.KEYCODE_MOVE_END},
         {0x24, KeyEvent.KEYCODE_MOVE_HOME},
         {0x25, KeyEvent.KEYCODE_DPAD_LEFT},
@@ -76,15 +79,20 @@ public final class ControlService extends AccessibilityService {
     void setOpensFromPcs(boolean opens) {
         new Store(this).setOpensFromPcs(opens);
         waiting.update();
-        if (!opens) {
-            Waiting.tellPcs(this, 0);
-        }
+        Waiting.tellPcs(this, opens ? Knock.PORT : 0);
     }
 
     /** After the group of PCs has changed. */
     void updateWaiting() {
         if (waiting != null) {
             waiting.update();
+        }
+    }
+
+    /** Again, because notifications were not allowed before. */
+    void showWaiting() {
+        if (waiting != null) {
+            waiting.showNotification();
         }
     }
 
@@ -137,7 +145,7 @@ public final class ControlService extends AccessibilityService {
         replaceSelection(text, 0);
     }
 
-    private boolean isOnLockScreen() {
+    boolean isOnLockScreen() {
         return getSystemService(KeyguardManager.class).isKeyguardLocked();
     }
 
@@ -147,7 +155,7 @@ public final class ControlService extends AccessibilityService {
      */
     private boolean typeOnKeypad(String digits) {
         AccessibilityNodeInfo root = getRootInActiveWindow();
-        if (root == null || findFocus(AccessibilityNodeInfo.FOCUS_INPUT) != null || !digits.matches("[0-9]+")) {
+        if (root == null || !digits.matches("[0-9]+")) {
             return false;
         }
         for (char digit : digits.toCharArray()) {
@@ -158,6 +166,21 @@ public final class ControlService extends AccessibilityService {
             key.performAction(AccessibilityNodeInfo.ACTION_CLICK);
         }
         return true;
+    }
+
+    /** The two other keys. Their names are those of Android itself; some makers use others. */
+    private boolean pressOnKeypad(int windowsCode) {
+        String name = windowsCode == VK_RETURN ? "key_enter" : windowsCode == VK_BACK ? "delete_button" : null;
+        AccessibilityNodeInfo root = name == null ? null : getRootInActiveWindow();
+        if (root == null) {
+            return false;
+        }
+        for (AccessibilityNodeInfo key : root.findAccessibilityNodeInfosByViewId("com.android.systemui:id/" + name)) {
+            if (key.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static AccessibilityNodeInfo findKey(AccessibilityNodeInfo node, String digit) {
@@ -179,6 +202,9 @@ public final class ControlService extends AccessibilityService {
     }
 
     private void pressKey(int windowsCode) {
+        if (isOnLockScreen() && pressOnKeypad(windowsCode)) {
+            return;
+        }
         for (int[] key : KEYS) {
             if (key[0] != windowsCode) {
                 continue;

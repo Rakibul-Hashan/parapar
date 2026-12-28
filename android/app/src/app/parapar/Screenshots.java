@@ -3,7 +3,10 @@ package app.parapar;
 import android.accessibilityservice.AccessibilityService;
 import android.annotation.TargetApi;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.graphics.Point;
+import android.graphics.Rect;
 import android.view.Display;
 import app.parapar.link.ScreenSender;
 import java.nio.ByteBuffer;
@@ -68,7 +71,11 @@ final class Screenshots implements Picture, AccessibilityService.TakeScreenshotC
 
     private ScreenSender.Frame frame(Bitmap full) {
         Point size = size();
-        Bitmap picture = Bitmap.createScaledBitmap(full, size.x, size.y, true);
+        Bitmap picture = Bitmap.createBitmap(size.x, size.y, Bitmap.Config.ARGB_8888);
+        new Canvas(picture).drawBitmap(full, null, new Rect(0, 0, size.x, size.y), new Paint(Paint.FILTER_BITMAP_FLAG));
+        if (service.isOnLockScreen() && LockHint.isNeeded(picture)) {
+            LockHint.draw(picture, service);
+        }
         ByteBuffer bytes = ByteBuffer.allocate(size.x * size.y * 4).order(ByteOrder.LITTLE_ENDIAN);
         picture.copyPixelsToBuffer(bytes);
         bytes.rewind();
