@@ -14,7 +14,8 @@ The name is a working title.
 4. Push the pointer past the edge where two screens touch.
 
 Closing the window keeps sharing on. Use the icon in the notification area to open it again or to exit.
-What changed in each version is under **What's new** in the app, and in `CHANGELOG.md`.
+What changed in each version is under **About > What's new** in the app, and in `CHANGELOG.md`.
+What is planned, Mac support for example, is under **About > Roadmap**, and in `ROADMAP.md`.
 
 | Ctrl + Alt + Shift + | Action |
 | --- | --- |
@@ -72,10 +73,15 @@ If the screen stays black after an update of the graphics driver, start Windows 
 
 ## Updates
 
-Parapar asks GitHub once a day whether there is a newer release, and shows it in the window. **Update now** downloads
-`Parapar-Windows.zip`, compares it with the SHA-256 digest that GitHub reports, replaces `parapar.exe` and restarts.
-Turn the question off under **What's new**. If the folder of `parapar.exe` cannot be changed, move it to one that can,
-such as Documents.
+Parapar looks for a new release on GitHub every six hours and installs it by itself. On Windows it restarts when its
+window is closed and nobody has used the PC for five minutes, or at once with **Restart now**. Both can be turned off
+under **About > What's new**. If the folder of `parapar.exe` cannot be changed, move it to one that can, such as Documents.
+
+On Android, tap **Update automatically** at the end of the app once and allow it in the settings. From Android 12 on,
+new versions then install without a question while Parapar is not in use. Android 10 and 11 ask each time.
+
+Every release has a list of its files, `Parapar-Update.txt`, signed with a secret Ed25519 key. The public half,
+`assets/update-key.txt`, is in both apps. They install nothing that this key has not signed, and nothing older.
 
 ## Android phones
 
@@ -137,12 +143,11 @@ While that page is open, Parapar sends mDNS, NetBIOS and SSDP questions to the l
 30 seconds. It opens no connections to the devices and sends nothing outside the network. Turn it off with
 **Find all devices**.
 
-## Known limits in 0.8
+## Known limits in 0.9
 
 - Team was tested between two Wine desktops only, over the internet part with a test server and not with the public ones.
 - The Android app was tested in Android 14 and Android 16 emulators, not on a real phone yet.
-- Updating from inside the app was tested in Wine with a test server only. Updates are not signed; they are as
-  trustworthy as the GitHub repository they come from.
+- Updates were tested in Wine and an Android 14 emulator with a test server, not on real PCs or phones yet.
 - Android 17 with Advanced Protection turned on does not allow Parapar control at all.
 - Macs, Linux computers and iPhones are listed but cannot connect.
 - Extend is not tested on real Windows yet; everything else was tested between two Wine desktops.
@@ -198,9 +203,17 @@ the app changed. GitHub Actions (`.github/workflows/release.yml`) then tests, bu
 
 The file uses only Git and the GitHub sign-in that Git keeps.
 
-The Android apps have to be signed. The build signs them when the repository has the secrets
-`ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD`. Without them it takes the signed apps from
-`android/signed/<version>/`, or those of the last release. Never put the key itself into this folder.
+The build needs these [Actions secrets](https://github.com/Rakibul-Hashan/parapar/settings/secrets/actions):
+
+| Secret | What it is for |
+| --- | --- |
+| `UPDATE_SIGNING_KEY` | Signs `Parapar-Update.txt`. Without it nothing is published, because installed apps would refuse it. |
+| `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD` | Sign the Android apps. Without them the build takes the signed apps from `android/signed/<version>/`, or those of the last release. |
+
+Never put a key into this folder, and keep a copy of each in a safe place. GitHub does not show a secret again. If the
+update key is lost, everybody has to install the next version by hand. If the Android key is lost, everybody has to
+remove the Android app first and connect the phone again. To change the update key while you still have it, publish a
+version signed with the old key that contains the new `assets/update-key.txt`, then replace the secret.
 
 ## Build and test
 
@@ -227,3 +240,12 @@ The display driver in `assets/display-driver/` is the unchanged release 25.7.23 
 the MIT license in the same folder. The JPEG encoder `jpeg-encoder` is based in part on the work of the
 Independent JPEG Group.
 The Android app includes parts of Bouncy Castle under the MIT license, see `android/BouncyCastle-LICENSE.txt`.
+
+## Support and contact
+
+Parapar is made by Rakibul Hashan Rabbi. If you like it, you can
+[buy me a coffee](https://www.buymeacoffee.com/rakibulhashanrabbi).
+
+[Website](https://rakibulhashanrabbi.com/) ·
+[LinkedIn](https://www.linkedin.com/in/rakibulhashanrabbi/) ·
+[Facebook](https://www.facebook.com/rakibulhashanrabbi/)

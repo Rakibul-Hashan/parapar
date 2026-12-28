@@ -21,6 +21,12 @@ final class GradientView extends View {
     static final float[][] TEAL = {
         {0, 0, 0x83DCCB}, {1, 0, 0xB2E08D}, {.55f, .42f, 0x4DB3A0}, {0, 1, 0x17706F}, {1, 1, 0x2B7A4C}
     };
+    static final float[][] AMBER = {
+        {0, 0, 0xE3B23F}, {1, 0, 0xF3CB52}, {.55f, .42f, 0xD98A35}, {0, 1, 0xA94A22}, {1, 1, 0xB4591F}
+    };
+    static final float[][] PINK = {
+        {0, 0, 0xF7B7C0}, {1, 0, 0xF08BB0}, {.55f, .42f, 0xE2648F}, {0, 1, 0xB02E66}, {1, 1, 0xB93F55}
+    };
     private static final int STEPS = 32;
     private static final int GRAIN = 128;
     private static final int CIRCLES = 5;

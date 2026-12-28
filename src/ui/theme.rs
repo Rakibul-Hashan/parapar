@@ -194,7 +194,6 @@ pub fn bold(text: impl Into<String>, size: f32) -> RichText {
 pub mod icon {
     pub const PAUSE: &str = "\u{E39E}";
     pub const PLAY: &str = "\u{E3D0}";
-    pub const SPARKLE: &str = "\u{E6A2}";
     pub const REFRESH: &str = "\u{E094}";
     pub const LAPTOP: &str = "\u{E586}";
     pub const DESKTOP: &str = "\u{E560}";
@@ -212,4 +211,8 @@ pub mod icon {
     pub const RIGHT: &str = "\u{E13A}";
     pub const UP: &str = "\u{E13C}";
     pub const DOWN: &str = "\u{E136}";
+    pub const COFFEE: &str = "\u{E1C2}";
+    pub const GLOBE: &str = "\u{E288}";
+    pub const LINKEDIN: &str = "\u{E2EE}";
+    pub const FACEBOOK: &str = "\u{E226}";
 }

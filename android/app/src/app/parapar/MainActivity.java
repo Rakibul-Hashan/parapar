@@ -48,6 +48,7 @@ public final class MainActivity extends Activity {
     private static final int ASK_INSTALL = 4;
     private static final int ASK_AUTOMATIC = 5;
     private static final String DOWNLOADS = Updater.RELEASES + "/latest";
+    private static final String SOURCE = "https://github.com/Rakibul-Hashan/parapar/blob/main/";
     private static final Pattern IP_ADDRESS =
             Pattern.compile("((25[0-5]|2[0-4]\\d|1?\\d?\\d)(\\.(?!$)|$)){4}");
 
@@ -179,6 +180,8 @@ public final class MainActivity extends Activity {
         content.addView(createAddressField(), ui.place(FILL, WRAP, 0, 12));
         content.addView(createControlCard(), ui.place(FILL, WRAP, 0, 22));
         content.addView(createUpdateCard(), ui.place(FILL, WRAP, 0, 12));
+        content.addView(ui.title(getString(R.string.about), 18), ui.place(FILL, WRAP, 0, 22));
+        content.addView(createAboutCard(), ui.place(FILL, WRAP, 0, 12));
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
@@ -329,7 +332,7 @@ public final class MainActivity extends Activity {
             card.addView(ui.button(R.string.download_page, false, new Runnable() {
                 @Override
                 public void run() {
-                    openDownloads();
+                    openPage(DOWNLOADS);
                 }
             }), ui.place(FILL, WRAP, 0, 14));
             return card;
@@ -389,11 +392,57 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void openDownloads() {
+    private View createAboutCard() {
+        LinearLayout card = ui.card();
+        card.addView(ui.title(getString(R.string.version, Updater.versionName(this)), 16));
+        card.addView(ui.text(getString(R.string.maker), 14.5f, R.color.muted), ui.place(FILL, WRAP, 0, 4));
+        card.addView(createLink(Ui.COFFEE, GradientView.AMBER, R.string.coffee,
+                "https://www.buymeacoffee.com/rakibulhashanrabbi"), ui.place(FILL, WRAP, 0, 10));
+        card.addView(createLink(Ui.GLOBE, GradientView.TEAL, R.string.website,
+                "https://rakibulhashanrabbi.com/"));
+        card.addView(createLink(Ui.LINKEDIN, GradientView.VIOLET, R.string.linkedin,
+                "https://www.linkedin.com/in/rakibulhashanrabbi/"));
+        card.addView(createLink(Ui.FACEBOOK, GradientView.PINK, R.string.facebook,
+                "https://www.facebook.com/rakibulhashanrabbi/"));
+        LinearLayout buttons = ui.row();
+        buttons.addView(createPageButton(R.string.news, SOURCE + "CHANGELOG.md"), ui.place(0, WRAP, 1, 0));
+        buttons.addView(space());
+        buttons.addView(createPageButton(R.string.roadmap, SOURCE + "ROADMAP.md"), ui.place(0, WRAP, 1, 0));
+        card.addView(buttons, ui.place(FILL, WRAP, 0, 12));
+        return card;
+    }
+
+    private View createLink(String symbol, float[][] colors, int label, final String address) {
+        LinearLayout row = ui.row();
+        row.setPadding(0, ui.dp(6), 0, ui.dp(6));
+        row.addView(createTile(symbol, colors), ui.place(44, 44, 0, 0));
+        TextView text = ui.text(getString(label), 16, R.color.text);
+        text.setPadding(ui.dp(14), 0, 0, 0);
+        row.addView(text, ui.place(0, WRAP, 1, 0));
+        row.addView(ui.icon(Ui.ARROW, 20, R.color.muted));
+        Ui.onClick(row, new Runnable() {
+            @Override
+            public void run() {
+                openPage(address);
+            }
+        });
+        return row;
+    }
+
+    private TextView createPageButton(int label, final String address) {
+        return ui.button(label, false, new Runnable() {
+            @Override
+            public void run() {
+                openPage(address);
+            }
+        });
+    }
+
+    private void openPage(String address) {
         try {
-            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(DOWNLOADS)));
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(address)));
         } catch (ActivityNotFoundException error) {
-            showProblem(getString(R.string.no_browser, DOWNLOADS));
+            showProblem(getString(R.string.no_browser, address));
         }
     }
 

@@ -2,6 +2,28 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [SemVer](https://semver.org/).
 
+## [0.9.0] - 2026-12-28
+
+Updates that install by themselves and are signed, on PCs and phones, and an About tab.
+
+### Added
+
+- New versions install by themselves on Windows. Parapar downloads one, and restarts when its window is closed and nobody has used the PC for five minutes. **Restart now** does it at once. Both can be turned off under About > What's new.
+- The Android app updates itself as well. Allow it once with **Update automatically** at the end of the app. From Android 12 on, new versions then install without a question while you do not use Parapar. Android 10 and 11 ask each time.
+- Every release is signed with a secret key. Parapar on Windows and Android installs only what this key has signed, even if someone gets into the GitHub page.
+- An **About** tab with three parts: what Parapar is and who makes it, What's new, and a Roadmap of what is planned. Mac support is on it.
+- Links to the maker's website, LinkedIn, Facebook and Buy Me a Coffee, in the About tab and at the end of the Android app.
+
+### Changed
+
+- What's new moved from the star button at the top right into the About tab.
+- The tabs no longer cover the name of the app in a small window.
+
+### Details
+
+- Versions 0.6 to 0.8 on Windows need one last click on **Update now** to get here. Android apps before 0.9 cannot update themselves, so install this version once from the download page.
+- Tested in Wine and in an Android 14 emulator, not on real PCs or phones yet.
+
 ## [0.8.0] - 2026-12-28
 
 See and control the PC of a teammate on another Wi-Fi, and get in without asking where they allow it.
