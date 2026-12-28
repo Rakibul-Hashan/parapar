@@ -24,15 +24,34 @@ What changed in each version is under **What's new** in the app, and in `CHANGEL
 
 ## The PC of a teammate
 
-The **Team** page shows and controls the PC of someone else on the same Wi-Fi or network. No server is involved.
+The **Team** page shows and controls the PC of someone else, on the same Wi-Fi or on another one. You need no server.
 
-1. Open Parapar 0.7 on both PCs. Yours lists the other one under **Team**; click **Connect**.
+1. Open Parapar 0.8 on both PCs. On the same Wi-Fi, yours lists the other one under **Team**; click **Connect**.
+   On different networks, see below.
 2. The first time, the other PC shows a code. Your teammate tells it to you and you type it in.
-3. Your teammate chooses **Allow mouse and keyboard** or **Only let them watch**. They are asked every time.
+3. Your teammate chooses **Allow mouse and keyboard** or **Only let them watch**. They are asked every
+   time, unless they turn on **Do not ask again**.
 4. Either of you ends it: close the window, or click **Stop** at the top of the shared screen.
 
 Teammates do not join your group: the pointer does not cross to their PC and the clipboard is not shared. Only text
 that is copied or pasted in the window with Ctrl+C and Ctrl+V travels. Turn requests off with **Let teammates ask**.
+
+### On another Wi-Fi
+
+1. Both turn on **Internet access** on the Team page.
+2. One of you clicks **Copy** next to **Your internet address** and sends it to the other, for example in a chat.
+3. The other one pastes it under **Connect by address**. After the first time, **Connect** in the list is enough.
+
+The address only says where a PC is. Without the code nobody gets in. The connection is direct if the routers allow
+it. The public relay servers of [iroh](https://docs.iroh.computer/iroh-services/relays/public) help to set it up, and
+pass on the encrypted data otherwise. They are free, limited in speed and come without a guarantee. They see IP
+addresses, times and the amount of data, never the content.
+
+### While nobody is there
+
+**Do not ask again** lets one teammate in at any time. Change it with **Let … in without asking** on the Team page.
+The PC must be on, awake and unlocked, with Parapar open; turn on **Start with Windows** under General. The login
+screen cannot be reached. Only allow this for people you trust with everything on that PC.
 
 ## Another PC as a monitor
 
@@ -118,9 +137,9 @@ While that page is open, Parapar sends mDNS, NetBIOS and SSDP questions to the l
 30 seconds. It opens no connections to the devices and sends nothing outside the network. Turn it off with
 **Find all devices**.
 
-## Known limits in 0.7
+## Known limits in 0.8
 
-- Team works inside one network, not over the internet. It was tested between two Wine desktops only.
+- Team was tested between two Wine desktops only, over the internet part with a test server and not with the public ones.
 - The Android app was tested in Android 14 and Android 16 emulators, not on a real phone yet.
 - Updating from inside the app was tested in Wine with a test server only. Updates are not signed; they are as
   trustworthy as the GitHub repository they come from.
@@ -142,7 +161,9 @@ While that page is open, Parapar sends mDNS, NetBIOS and SSDP questions to the l
   three wrong attempts block pairing for a minute.
 - `%APPDATA%\Parapar\settings.toml` contains the group key, so do not share that file.
 - Teammates do not get the group key. Each pair has a key of its own, made with SPAKE2 and a code that is used once.
-  The key only proves who asks; somebody at the PC still has to allow every session.
+  The key only proves who asks; somebody at the PC has to allow every session, or has chosen not to be asked.
+- Over the internet, only the Team page is reachable. That traffic is encrypted between the two PCs twice, by Parapar
+  and by iroh.
 - Content that password managers mark as private is never sent.
 
 ## How it works
@@ -156,6 +177,7 @@ While that page is open, Parapar sends mDNS, NetBIOS and SSDP questions to the l
 | `src/pairing.rs` | PIN pairing |
 | `src/scan.rs` | Finding and naming other devices on the network |
 | `src/remote.rs`, `src/engine/remote.rs` | Seeing and controlling the PC of a teammate |
+| `src/internet.rs` | Reaching teammates on other networks through iroh |
 | `src/projector.rs` | Sending a monitor to another PC and showing it there |
 | `src/video.rs`, `src/stage.rs` | Compressing the changes of a picture, and drawing it |
 | `android/core/` | The connection and the picture format in Java, without Android |

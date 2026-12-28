@@ -260,7 +260,12 @@ impl Engine {
         {
             return;
         }
-        let name = mate.map_or_else(|| address.clone(), |mate| mate.name.clone());
+        let name = match mate {
+            Some(mate) => mate.name.clone(),
+            // It would fill the dialog and tell nothing.
+            None if internet::is_address(&address) => "that computer".to_owned(),
+            None => address.clone(),
+        };
         state.remote.attempt += 1;
         let attempt = state.remote.attempt;
         state.remote.dialog = Dialog::Connecting { name: name.clone() };

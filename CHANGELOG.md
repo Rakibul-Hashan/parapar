@@ -2,6 +2,29 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [SemVer](https://semver.org/).
 
+## [0.8.0] - 2026-12-28
+
+See and control the PC of a teammate on another Wi-Fi, and get in without asking where they allow it.
+
+### Added
+
+- **Internet access** on the Team page reaches teammates on any other network. Both turn it on, one copies their internet address and the other pastes it under **Connect by address**. That is needed once. Afterwards **Connect** in the list is enough.
+- **Do not ask again** in the question for access. That teammate can then connect at any time, also while nobody is at the PC. Leave it off to be asked every time.
+- A switch for each teammate on the Team page turns access without asking on and off.
+
+### Changed
+
+- Both PCs need version 0.8 for the Team page.
+
+### Details
+
+- Internet access is off at first. It uses the free public servers of [iroh](https://iroh.computer), so you need none of your own. They help the two PCs find each other, and pass on the encrypted data when no direct connection is possible. They see IP addresses, times and the amount of data, but not your screen, keys or text.
+- Those servers have no guarantee and a speed limit. Without them, the same Wi-Fi still works.
+- Access without asking is only for teammates who connected with a code or belong to your group, and never for strangers. The sign with the Stop button appears then as well. **Forget** ends it.
+- The PC must be on, awake and unlocked, with Parapar open. **Start with Windows** under General helps after a restart.
+- `parapar.exe` is about twice as large as before because of the internet part.
+- Tested between two simulated desktops (Wine), each behind its own simulated router, with a test server. Not tested yet with the public servers, a direct connection through two routers, or real PCs.
+
 ## [0.7.0] - 2026-12-28
 
 See and control the PC of a teammate on the same Wi-Fi, and open your phone from the PC without fetching it.

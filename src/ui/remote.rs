@@ -43,7 +43,7 @@ impl App {
         });
         widgets::card(ui, palette, |ui| {
             let detail = "The first time, your teammate tells you a code. After that they only click Allow, or let you \
-                          in without being asked.";
+                          in without being asked. Their computer must be on and unlocked, with Parapar open.";
             widgets::row(ui, "How it works", detail, palette, |_| ());
             widgets::divider(ui, palette);
             let detail = "Click into it to type there. Text you copy with Ctrl+C there can be pasted here, and the \

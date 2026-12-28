@@ -98,7 +98,8 @@ impl Internet {
 impl Drop for Internet {
     fn drop(&mut self) {
         if let Some(runtime) = self.runtime.take() {
-            let _ = runtime.block_on(timeout(END_TIMEOUT, self.endpoint.close()));
+            // The timer has to be made inside the runtime.
+            let _ = runtime.block_on(async { timeout(END_TIMEOUT, self.endpoint.close()).await });
             runtime.shutdown_background();
         }
     }
