@@ -288,7 +288,9 @@ impl App {
     pub fn replace(&mut self, as_administrator: bool) {
         self.engine.update_settings(&self.settings);
         self.engine.save_now();
-        match system::start_replacement(as_administrator, "") {
+        // Nobody wants a window that opens by itself.
+        let arguments = if self.window.is_shown() { "" } else { "--hidden" };
+        match system::start_replacement(as_administrator, arguments) {
             Ok(()) => super::tray::quit(),
             Err(error) => self.error = Some(error.to_string()),
         }

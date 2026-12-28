@@ -53,6 +53,27 @@
     <string name="consent_needed">Nothing is shown yet. Tap “Show on PC” again, and allow it when Android asks about your screen. Android asks this every time.</string>
     <string name="screen_stopped">Android stopped sharing the screen, for example because it was locked.</string>
 
+    <string name="updates">Updates</string>
+    <string name="update_version">You have version %1$s.</string>
+    <string name="update_looking">Looking for a newer one…</string>
+    <string name="update_newest">It is the newest one.</string>
+    <string name="update_ready">Version %1$s is ready</string>
+    <string name="update_installing">Installing version %1$s…</string>
+    <string name="update_text">Parapar closes for the update. Open it again afterwards. Your PCs stay connected.</string>
+    <string name="update_now">Update</string>
+    <string name="update_look">Look for a new version</string>
+    <string name="update_allow">Update automatically</string>
+    <string name="update_forbid">Do not update automatically</string>
+    <string name="update_on">New versions install by themselves while you do not use Parapar.</string>
+    <string name="update_off">You are told about new versions, and install them with one tap.</string>
+    <string name="update_not_allowed">To let new versions install by themselves, allow Parapar once in the Android settings. The button opens the right page.</string>
+    <string name="update_old_android">You are told about new versions. This Android version asks before it installs one.</string>
+    <string name="update_question">Android wants to know if it may install the update</string>
+    <string name="update_done">Version %1$s is installed</string>
+    <string name="update_unreachable">GitHub cannot be reached. Check the internet connection and try again later.</string>
+    <string name="update_untrusted">The new version is not signed by the maker of Parapar, so it was not installed.</string>
+    <string name="update_refused">Android did not install the update: %1$s</string>
+
     <string name="channel">Screen sharing</string>
     <string name="notification">Your screen is shown on %1$s</string>
 

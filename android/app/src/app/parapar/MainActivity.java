@@ -4,7 +4,6 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
-import android.content.ComponentName;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -46,7 +45,9 @@ public final class MainActivity extends Activity {
     private static final int ASK_NOTIFICATIONS_TO_OPEN = 3;
     private static final int PIN_LENGTH = 6;
     private static final long REFRESH = 2000;
-    private static final String DOWNLOADS = "https://github.com/Rakibul-Hashan/parapar/releases/latest";
+    private static final int ASK_INSTALL = 4;
+    private static final int ASK_AUTOMATIC = 5;
+    private static final String DOWNLOADS = Updater.RELEASES + "/latest";
     private static final Pattern IP_ADDRESS =
             Pattern.compile("((25[0-5]|2[0-4]\\d|1?\\d?\\d)(\\.(?!$)|$)){4}");
 
@@ -75,6 +76,13 @@ public final class MainActivity extends Activity {
     /** Null in that app too, and before Android 11. */
     private TextView openText;
     private TextView openButton;
+    /** At the top, but only while there is a new version. */
+    private LinearLayout updateBanner;
+    private TextView updateTitle;
+    private TextView updateNow;
+    private TextView updateText;
+    private TextView updateLook;
+    private TextView updateAutomatic;
     /** What the list shows, to leave it alone while nothing changes. */
     private String shownPcs;
     private AlertDialog dialog;
@@ -98,6 +106,20 @@ public final class MainActivity extends Activity {
             target = new Store.Pc(state.getString("name"), state.getString("host"), state.getInt("port"));
         }
         setContentView(createContent());
+        Updater.schedule(this);
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        Updater.visible++;
+        Updater.look(this, false);
+    }
+
+    @Override
+    protected void onStop() {
+        Updater.visible--;
+        super.onStop();
     }
 
     @Override
@@ -115,6 +137,7 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         ScreenService.STATE.changed = refresh;
+        Updater.STATE.changed = refresh;
         discovery.start();
         refresh.run();
     }
@@ -122,6 +145,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onPause() {
         ScreenService.STATE.changed = null;
+        Updater.STATE.changed = null;
         main.removeCallbacks(refresh);
         discovery.stop();
         super.onPause();
@@ -142,6 +166,8 @@ public final class MainActivity extends Activity {
         LinearLayout content = ui.column();
         content.setPadding(ui.dp(20), ui.dp(18), ui.dp(20), ui.dp(28));
         content.addView(ui.title(getString(R.string.app_name), 24));
+        updateBanner = createUpdateBanner();
+        content.addView(updateBanner, ui.place(FILL, WRAP, 0, 16));
         content.addView(createHero(), ui.place(FILL, 210, 0, 16));
         problem = ui.text("", 15, R.color.danger);
         problem.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -152,6 +178,7 @@ public final class MainActivity extends Activity {
         content.addView(pcs);
         content.addView(createAddressField(), ui.place(FILL, WRAP, 0, 12));
         content.addView(createControlCard(), ui.place(FILL, WRAP, 0, 22));
+        content.addView(createUpdateCard(), ui.place(FILL, WRAP, 0, 12));
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
@@ -179,6 +206,84 @@ public final class MainActivity extends Activity {
         texts.addView(stop, ui.place(WRAP, WRAP, 0, 12));
         hero.addView(texts);
         return hero;
+    }
+
+    private LinearLayout createUpdateBanner() {
+        LinearLayout card = ui.card();
+        updateTitle = ui.title("", 16);
+        updateTitle.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        card.addView(updateTitle);
+        card.addView(ui.text(getString(R.string.update_text), 14.5f, R.color.muted), ui.place(FILL, WRAP, 0, 6));
+        updateNow = ui.button(R.string.update_now, true, new Runnable() {
+            @Override
+            public void run() {
+                if (getPackageManager().canRequestPackageInstalls()) {
+                    Updater.install(MainActivity.this);
+                } else {
+                    askToInstall(ASK_INSTALL);
+                }
+            }
+        });
+        card.addView(updateNow, ui.place(FILL, WRAP, 0, 14));
+        return card;
+    }
+
+    private View createUpdateCard() {
+        LinearLayout card = ui.card();
+        card.addView(ui.title(getString(R.string.updates), 16));
+        updateText = ui.text("", 14.5f, R.color.muted);
+        card.addView(updateText, ui.place(FILL, WRAP, 0, 8));
+        updateAutomatic = ui.button(R.string.update_allow, true, new Runnable() {
+            @Override
+            public void run() {
+                if (Build.VERSION.SDK_INT >= 31 && !Updater.canBeSilent(MainActivity.this)) {
+                    askToInstall(ASK_AUTOMATIC);
+                } else {
+                    store.setInstallsUpdates(!store.installsUpdates());
+                    update();
+                }
+            }
+        });
+        card.addView(updateAutomatic, ui.place(FILL, WRAP, 0, 14));
+        updateLook = ui.button(R.string.update_look, false, new Runnable() {
+            @Override
+            public void run() {
+                Updater.look(MainActivity.this, true);
+            }
+        });
+        card.addView(updateLook, ui.place(FILL, WRAP, 0, 10));
+        return card;
+    }
+
+    /** Opens the page where the owner allows this app to install its updates. Once is enough. */
+    private void askToInstall(int request) {
+        startActivityForResult(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.fromParts("package", getPackageName(), null)), request);
+    }
+
+    private void updateUpdates() {
+        Updater.State state = Updater.STATE;
+        boolean isInstalling = state.step == Updater.Step.INSTALLING;
+        updateBanner.setVisibility(state.version == null ? View.GONE : View.VISIBLE);
+        updateTitle.setText(getString(isInstalling ? R.string.update_installing : R.string.update_ready, state.version));
+        updateNow.setEnabled(!isInstalling);
+        updateNow.setAlpha(isInstalling ? .4f : 1);
+
+        boolean isSilent = Updater.canBeSilent(this);
+        boolean isAutomatic = isSilent && store.installsUpdates();
+        String text = getString(R.string.update_version, Updater.versionName(this));
+        if (state.step == Updater.Step.LOOKING) {
+            text += " " + getString(R.string.update_looking);
+        } else if (state.step == Updater.Step.NEWEST) {
+            text += " " + getString(R.string.update_newest);
+        } else if (state.step == Updater.Step.FAILED) {
+            text += "\n" + state.problem;
+        }
+        text += "\n\n" + getString(Build.VERSION.SDK_INT < 31 ? R.string.update_old_android
+                : isAutomatic ? R.string.update_on : isSilent ? R.string.update_off : R.string.update_not_allowed);
+        updateText.setText(text);
+        updateAutomatic.setVisibility(Build.VERSION.SDK_INT < 31 ? View.GONE : View.VISIBLE);
+        updateAutomatic.setText(isAutomatic ? R.string.update_forbid : R.string.update_allow);
     }
 
     private View createAddressField() {
@@ -219,7 +324,7 @@ public final class MainActivity extends Activity {
         card.addView(head);
         controlText = ui.text("", 14.5f, R.color.muted);
         card.addView(controlText, ui.place(FILL, WRAP, 0, 12));
-        if (!hasControl()) {
+        if (!Updater.hasControl(this)) {
             controlText.setText(R.string.control_missing);
             card.addView(ui.button(R.string.download_page, false, new Runnable() {
                 @Override
@@ -284,16 +389,6 @@ public final class MainActivity extends Activity {
         }
     }
 
-    /** The normal app leaves the service out, see build.sh. */
-    private boolean hasControl() {
-        try {
-            getPackageManager().getServiceInfo(new ComponentName(this, ControlService.class), 0);
-            return true;
-        } catch (PackageManager.NameNotFoundException missing) {
-            return false;
-        }
-    }
-
     private void openDownloads() {
         try {
             startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(DOWNLOADS)));
@@ -334,6 +429,7 @@ public final class MainActivity extends Activity {
         if (controlButtons != null) {
             updateControl();
         }
+        updateUpdates();
         updatePcs(isIdle);
     }
 
@@ -516,6 +612,10 @@ public final class MainActivity extends Activity {
                 showProblem(getString(R.string.consent_needed));
             }
             target = null;
+        } else if (request == ASK_INSTALL && getPackageManager().canRequestPackageInstalls()) {
+            Updater.install(this);
+        } else if (request == ASK_AUTOMATIC && getPackageManager().canRequestPackageInstalls()) {
+            store.setInstallsUpdates(true);
         } else if (request == RemoteActivity.REQUEST && data != null) {
             showProblem(data.getStringExtra(RemoteActivity.PROBLEM));
         }

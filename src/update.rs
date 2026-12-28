@@ -1,6 +1,11 @@
-//! Finds a newer release on GitHub, checks the download and replaces the program.
+//! Finds a newer release, checks who made it and replaces the program.
 //! Reading from the internet is left to the caller, so all of this can be tested.
+//!
+//! Every release has a list of its files, signed with a secret key that only the
+//! build on GitHub knows. The public half is in the program. Whoever gets into the
+//! GitHub account or the connection can therefore not install anything here.
 use anyhow::{bail, ensure, Context, Result};
+use ed25519_dalek::{Signature, VerifyingKey};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::fmt;
@@ -8,14 +13,16 @@ use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
-/// The newest release that is neither a draft nor a preview. Builds for tests
-/// may set another address; it cannot be changed in a finished program.
-pub const SOURCE: &str = match option_env!("PARAPAR_RELEASES") {
+/// Where the releases are. Builds for tests may set another address; it cannot
+/// be changed in a finished program.
+pub const RELEASES: &str = match option_env!("PARAPAR_RELEASES") {
     Some(address) => address,
-    None => "https://api.github.com/repos/Rakibul-Hashan/parapar/releases/latest",
+    None => "https://github.com/Rakibul-Hashan/parapar/releases",
 };
-/// Where a person can download everything.
-pub const DOWNLOAD_PAGE: &str = "https://github.com/Rakibul-Hashan/parapar/releases/latest";
+const LIST: &str = "Parapar-Update.txt";
+/// Belongs to the secret UPDATE_SIGNING_KEY on GitHub. With another key here,
+/// installed programs refuse every later release.
+const PUBLIC_KEY: &str = include_str!("../assets/update-key.txt");
 const ARCHIVE: &str = "Parapar-Windows.zip";
 const PROGRAM: &str = "parapar.exe";
 /// Far above any real size. Keeps a wrong file from filling the memory.
@@ -58,28 +65,48 @@ pub struct Release {
 }
 
 impl Release {
-    /// Reads the answer of GitHub.
-    pub fn parse(json: &[u8]) -> Result<Self> {
+    /// The signed list of the newest release that is neither a draft nor a preview.
+    pub fn list_address() -> String {
+        format!("{RELEASES}/latest/download/{LIST}")
+    }
+
+    /// Where a person can download everything.
+    pub fn page() -> String {
+        format!("{RELEASES}/latest")
+    }
+
+    /// Reads the list, if it was signed with the key of Parapar.
+    pub fn read(list: &[u8]) -> Result<Self> {
+        Self::read_with(list, PUBLIC_KEY)
+    }
+
+    /// The first line is the signature of everything after it.
+    fn read_with(list: &[u8], key: &str) -> Result<Self> {
         #[derive(Deserialize)]
-        struct Answer {
-            tag_name: String,
-            assets: Vec<Asset>,
+        struct List {
+            version: String,
+            files: Vec<File>,
         }
         #[derive(Deserialize)]
-        struct Asset {
+        struct File {
             name: String,
             size: u64,
-            browser_download_url: String,
-            digest: Option<String>,
+            sha256: String,
         }
-        let answer: Answer = serde_json::from_slice(json).context("GitHub sent an unexpected answer")?;
-        let version = answer.tag_name.parse()?;
-        let asset = answer.assets.into_iter().find(|asset| asset.name == ARCHIVE);
-        let asset = asset.with_context(|| format!("Version {version} has no {ARCHIVE} yet"))?;
-        ensure!(asset.size <= MAX_BYTES, "{ARCHIVE} is too large");
-        let digest = asset.digest.context("GitHub does not say how to check the download")?;
-        let sha256 = digest.strip_prefix("sha256:").context("GitHub uses an unknown kind of check")?.to_lowercase();
-        Ok(Self { version, address: asset.browser_download_url, size: asset.size, sha256 })
+        let key = VerifyingKey::from_bytes(&bytes(key.trim())?)?;
+        let end = list.iter().position(|&byte| byte == b'\n').context("The list of the new version is damaged")?;
+        let (signature, content) = (&list[..end], &list[end + 1..]);
+        let signature = std::str::from_utf8(signature).map_err(anyhow::Error::from).and_then(bytes);
+        let is_genuine = signature.is_ok_and(|bytes| key.verify_strict(content, &Signature::from_bytes(&bytes)).is_ok());
+        ensure!(is_genuine, "The new version is not signed by the maker of Parapar, so it was not installed.");
+
+        let list: List = serde_json::from_slice(content).context("The list of the new version cannot be read")?;
+        let version: Version = list.version.parse()?;
+        let file = list.files.into_iter().find(|file| file.name == ARCHIVE);
+        let file = file.with_context(|| format!("Version {version} has no {ARCHIVE}"))?;
+        ensure!(file.size <= MAX_BYTES, "{ARCHIVE} is too large");
+        let address = format!("{RELEASES}/download/v{version}/{ARCHIVE}");
+        Ok(Self { version, address, size: file.size, sha256: file.sha256 })
     }
 
     /// The new program out of the downloaded archive.
@@ -121,6 +148,16 @@ pub fn remove_previous(current: &Path) {
     let _ = std::fs::remove_file(beside(current, "old"));
 }
 
+/// Reads hexadecimal digits.
+fn bytes<const N: usize>(text: &str) -> Result<[u8; N]> {
+    ensure!(text.len() == N * 2 && text.bytes().all(|digit| digit.is_ascii_hexdigit()), "This needs {} hexadecimal digits", N * 2);
+    let mut bytes = [0; N];
+    for (i, byte) in bytes.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&text[i * 2..i * 2 + 2], 16)?;
+    }
+    Ok(bytes)
+}
+
 fn beside(program: &Path, extension: &str) -> PathBuf {
     program.with_extension(format!("{extension}.exe"))
 }
@@ -128,6 +165,7 @@ fn beside(program: &Path, extension: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ed25519_dalek::{Signer, SigningKey};
     use std::io::Write;
     use zip::write::SimpleFileOptions;
 
@@ -140,16 +178,37 @@ mod tests {
         writer.finish().unwrap().into_inner()
     }
 
-    fn release(archive: &[u8]) -> Release {
-        let digest: String = Sha256::digest(archive).iter().map(|byte| format!("{byte:02X}")).collect();
-        let json = format!(
-            r#"{{"tag_name": "v9.0.0", "other": 1, "assets": [
-                {{"name": "Parapar-Android.apk", "size": 1, "browser_download_url": "https://a", "digest": null}},
-                {{"name": "Parapar-Windows.zip", "size": {}, "browser_download_url": "https://b", "digest": "sha256:{digest}"}}
+    fn hexadecimal(bytes: &[u8]) -> String {
+        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    /// A key only for these tests.
+    fn signer() -> SigningKey {
+        SigningKey::from_bytes(&[7; 32])
+    }
+
+    fn public_key() -> String {
+        hexadecimal(signer().verifying_key().as_bytes())
+    }
+
+    fn sign(content: &str) -> Vec<u8> {
+        let signature = signer().sign(content.as_bytes()).to_bytes();
+        format!("{}\n{content}", hexadecimal(&signature)).into_bytes()
+    }
+
+    fn list(archive: &[u8]) -> Vec<u8> {
+        sign(&format!(
+            r#"{{"version": "9.0.0", "other": 1, "files": [
+                {{"name": "Parapar-Android.apk", "version": "8.0.0", "size": 1, "sha256": "00"}},
+                {{"name": "Parapar-Windows.zip", "version": "9.0.0", "size": {}, "sha256": "{}"}}
             ]}}"#,
-            archive.len()
-        );
-        Release::parse(json.as_bytes()).unwrap()
+            archive.len(),
+            hexadecimal(&Sha256::digest(archive))
+        ))
+    }
+
+    fn release(archive: &[u8]) -> Release {
+        Release::read_with(&list(archive), &public_key()).unwrap()
     }
 
     #[test]
@@ -167,7 +226,8 @@ mod tests {
     fn the_program_is_taken_out_of_the_archive() {
         let archive = archive("parapar-9.0.0/parapar.exe", b"MZ new");
         let release = release(&archive);
-        assert_eq!((release.version, release.address.as_str()), (Version(9, 0, 0), "https://b"));
+        assert_eq!(release.version, Version(9, 0, 0));
+        assert!(release.address.ends_with("/releases/download/v9.0.0/Parapar-Windows.zip"), "{}", release.address);
         assert_eq!(release.unpack(&archive).unwrap(), b"MZ new");
     }
 
@@ -183,12 +243,32 @@ mod tests {
     }
 
     #[test]
-    fn a_release_that_cannot_be_checked_is_refused() {
-        let asset = r#"{"name": "Parapar-Windows.zip", "size": 1, "browser_download_url": "https://b", "digest": null}"#;
-        for assets in ["", asset] {
-            let json = format!(r#"{{"tag_name": "v9.0.0", "assets": [{assets}]}}"#);
-            assert!(Release::parse(json.as_bytes()).is_err());
+    fn only_lists_signed_with_the_right_key_are_read() {
+        let list = list(b"archive");
+        assert!(Release::read_with(&list, &public_key()).is_ok());
+        // The key in the program is another one.
+        assert!(Release::read(&list).is_err());
+        for position in [0, 64, 130, list.len() - 1] {
+            let mut changed = list.clone();
+            changed[position] ^= 1;
+            assert!(Release::read_with(&changed, &public_key()).is_err(), "{position}");
         }
+        let unsigned = &list[129..];
+        for wrong in [&list[..128], unsigned, &[b"\n", unsigned].concat(), "é\n{}".as_bytes(), b""] {
+            assert!(Release::read_with(wrong, &public_key()).is_err());
+        }
+    }
+
+    #[test]
+    fn a_signed_list_without_the_windows_app_is_refused() {
+        for content in [r#"{"version": "9.0.0", "files": []}"#, r#"{"version": "9", "files": []}"#, "text"] {
+            assert!(Release::read_with(&sign(content), &public_key()).is_err());
+        }
+    }
+
+    #[test]
+    fn the_key_in_the_program_is_usable() {
+        assert!(VerifyingKey::from_bytes(&bytes(PUBLIC_KEY.trim()).unwrap()).is_ok());
     }
 
     #[test]

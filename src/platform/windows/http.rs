@@ -49,7 +49,7 @@ pub fn get(address: &str, limit: u64, progress: impl Fn(u64)) -> Result<Vec<u8>>
     let (is_secure, rest) = match address.split_once("://") {
         Some(("https", rest)) => (true, rest),
         // Only for builds that look for releases on a test server.
-        Some(("http", rest)) if crate::update::SOURCE.starts_with("http://") => (false, rest),
+        Some(("http", rest)) if crate::update::RELEASES.starts_with("http://") => (false, rest),
         _ => bail!("{address} is not a secure address"),
     };
     let (host, path) = rest.split_once('/').context("incomplete address")?;

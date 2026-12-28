@@ -198,8 +198,15 @@ public final class RemoteActivity extends Activity {
 
     /** The PC should not stay under control while nobody looks at it. */
     @Override
+    protected void onStart() {
+        super.onStart();
+        Updater.visible++;
+    }
+
+    @Override
     protected void onStop() {
         super.onStop();
+        Updater.visible--;
         finish();
     }
 

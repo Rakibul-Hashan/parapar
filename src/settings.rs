@@ -90,8 +90,10 @@ pub struct Settings {
     pub theme: Theme,
     /// Look for devices without Parapar on the local network as well.
     pub find_devices: bool,
-    /// Ask GitHub once a day whether there is a newer version.
+    /// Ask GitHub now and then whether there is a newer version.
     pub find_updates: bool,
+    /// Install it as well, while nobody uses this computer.
+    pub install_updates: bool,
     /// Other computers of the group may use this one as a monitor.
     pub accept_screens: bool,
     /// Phones of the group may see and control this computer.
@@ -171,6 +173,7 @@ impl Default for Settings {
             theme: Theme::System,
             find_devices: true,
             find_updates: true,
+            install_updates: true,
             accept_screens: true,
             accept_phones: true,
             phones: Vec::new(),

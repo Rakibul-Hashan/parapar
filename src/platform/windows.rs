@@ -28,6 +28,7 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Memory::*;
 use windows_sys::Win32::System::Power::*;
 use windows_sys::Win32::System::Registry::*;
+use windows_sys::Win32::System::SystemInformation::GetTickCount;
 use windows_sys::Win32::System::Threading::*;
 use windows_sys::Win32::UI::HiDpi::*;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
@@ -726,6 +727,18 @@ pub fn start_replacement(as_administrator: bool, arguments: &str) -> Result<()> 
     };
     ensure!(result as isize > 32, "the new copy did not start");
     Ok(())
+}
+
+/// How long nobody has used the mouse or keyboard of this computer.
+pub fn unused_for() -> Duration {
+    let mut last = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    unsafe {
+        if GetLastInputInfo(&mut last) == 0 {
+            return Duration::ZERO;
+        }
+        // Both count milliseconds and start again at zero after 49 days.
+        Duration::from_millis(GetTickCount().wrapping_sub(last.dwTime).into())
+    }
 }
 
 pub fn open_display_settings() -> Result<()> {

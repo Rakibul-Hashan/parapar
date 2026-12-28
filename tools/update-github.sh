@@ -12,7 +12,7 @@ api=${PARAPAR_API:-https://api.github.com}
 app_paths=(src android ':!android/signed' assets build.rs Cargo.toml Cargo.lock)
 version_files='Cargo.toml|Cargo.lock|CHANGELOG.md'
 secret_path='(\.(p12|pfx|jks|keystore|pem|key)|(^|/)(password\.txt|\.env(\.(local|production))?))$|(^|/)android-signing(/|$)'
-secret_text='BEGIN [A-Z ]*PRIVATE KEY|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60}'
+secret_text='BEGIN [A-Z ]*PRIVATE KEY|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60}|MC4CAQAwBQYDK2Vw[A-Za-z0-9+/]{20}'
 max_file_bytes=$((95 * 1024 * 1024)) # GitHub refuses files over 100 MB.
 
 temp=$(mktemp -d)

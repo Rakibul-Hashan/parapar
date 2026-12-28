@@ -36,6 +36,13 @@ jobs:
             echo "build=yes" >> "$GITHUB_OUTPUT"
           fi
 
+      # Fails before the long build. Without its signature, installed apps refuse a version.
+      - name: Check the update key
+        if: steps.version.outputs.build
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: tools/sign-update.sh --check
+
       # For a version that was published before its signed Android apps were in the repository.
       - name: Add missing Android apps
         if: steps.version.outputs.published
@@ -89,6 +96,12 @@ jobs:
       - name: Collect the files
         if: steps.version.outputs.build
         run: tools/package.sh
+
+      - name: Sign the list for the updates
+        if: steps.version.outputs.build
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: tools/sign-update.sh
 
       - name: Publish
         if: steps.version.outputs.build

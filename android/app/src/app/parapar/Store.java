@@ -106,6 +106,43 @@ final class Store {
         values.edit().putBoolean("opens", opens).apply();
     }
 
+    /** Whether new versions are installed without a click, where Android allows it. */
+    boolean installsUpdates() {
+        return values.getBoolean("installs updates", true);
+    }
+
+    void setInstallsUpdates(boolean installs) {
+        values.edit().putBoolean("installs updates", installs).apply();
+    }
+
+    /** When GitHub was asked for a new version. */
+    long lastLook() {
+        return values.getLong("last look", 0);
+    }
+
+    void setLastLook(long time) {
+        values.edit().putLong("last look", time).apply();
+    }
+
+    /** The last version that a notification was shown for. */
+    String announced() {
+        return values.getString("announced", null);
+    }
+
+    void setAnnounced(String version) {
+        values.edit().putString("announced", version).apply();
+    }
+
+    /** Whether the user started the update, and wants to know when it is done. */
+    boolean tellsAboutUpdate() {
+        return values.getBoolean("tells about update", false);
+    }
+
+    /** Written at once, because the update ends this app. */
+    void setTellsAboutUpdate(boolean tells) {
+        values.edit().putBoolean("tells about update", tells).commit();
+    }
+
     void forgetAll() {
         values.edit().remove("key").remove("pcs").remove("opens").apply();
     }

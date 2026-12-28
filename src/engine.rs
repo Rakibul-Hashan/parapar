@@ -591,6 +591,21 @@ impl Engine {
         }
     }
 
+    /// Whether a restart would interrupt somebody, here or on another device.
+    pub fn is_in_use(&self) -> bool {
+        let state = self.lock();
+        state.router.controlling().is_some()
+            || state.controlled_by.is_some()
+            || state.showing.is_some()
+            || state.remote.is_in_use()
+            || !matches!(state.remote.dialog, Dialog::Idle | Dialog::Failed { .. })
+            || !matches!(state.pairing, Pairing::Idle | Pairing::Failed(_) | Pairing::Done(_))
+            || !state.projections.is_empty()
+            || !state.phones.is_empty()
+            || !state.opening.is_empty()
+            || !state.transfers.is_empty()
+    }
+
     /// The user interface calls this while it shows the devices. They are only
     /// searched for then, to leave the network alone the rest of the time.
     pub fn watch_devices(&self) {

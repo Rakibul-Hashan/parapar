@@ -200,7 +200,7 @@ impl App {
         let logo = image::load_from_memory(ICON)?.resize(96, 96, image::imageops::FilterType::Lanczos3).into_rgba8();
         let logo = ColorImage::from_rgba_unmultiplied([96, 96], &logo);
         Ok(Self {
-            updates: updates::Updates::start(context, engine.clone()),
+            updates: updates::Updates::start(context, engine.clone(), window),
             engine,
             window,
             logo: context.load_texture("logo", logo, TextureOptions::LINEAR),
@@ -287,6 +287,11 @@ impl App {
 }
 
 impl eframe::App for App {
+    /// Runs in a hidden window as well.
+    fn logic(&mut self, _: &egui::Context, _: &mut eframe::Frame) {
+        self.finish_update();
+    }
+
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         let context = ui.ctx().clone();
         if context.input(|input| input.viewport().close_requested()) {
@@ -305,7 +310,6 @@ impl eframe::App for App {
             }
         }
         self.finish_driver_change();
-        self.finish_update();
         let snapshot = self.engine.snapshot();
         let palette = Palette::current(ui, self.grain.id());
         shapes::background(ui.painter(), ui.max_rect(), &palette);

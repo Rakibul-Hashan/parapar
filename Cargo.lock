@@ -3225,6 +3225,7 @@ name = "parapar"
 version = "0.8.0"
 dependencies = [
  "anyhow",
+ "ed25519-dalek",
  "eframe",
  "getrandom 0.3.4",
  "hmac 0.12.1",

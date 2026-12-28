@@ -35,6 +35,7 @@ crypto=$libraries/bcprov-jdk18on-1.87.jar
 rm -rf "$build/classes" "$build/generated" "$build/assets" "$build/dex"
 mkdir -p "$build/classes" "$build/generated" "$build/assets" "$build/dex"
 cp ../assets/fonts/Urbanist-Medium.ttf ../assets/fonts/Urbanist-SemiBold.ttf ../assets/fonts/Phosphor-subset.ttf "$build/assets"
+cp ../assets/update-key.txt "$build/assets"
 cp ../assets/fonts/Urbanist-LICENSE.txt ../assets/fonts/Phosphor-LICENSE.txt BouncyCastle-LICENSE.txt "$build/assets"
 
 control=$build/control/AndroidManifest.xml
@@ -62,7 +63,8 @@ if grep -rl LambdaMetafactory "$build/classes"; then
     exit 1
 fi
 python3 -I pick_classes.py "$crypto" "$build/classes" \
-    org/bouncycastle/crypto/digests/Blake2sDigest org/bouncycastle/math/ec/rfc7748/X25519
+    org/bouncycastle/crypto/digests/Blake2sDigest org/bouncycastle/math/ec/rfc7748/X25519 \
+    org/bouncycastle/math/ec/rfc8032/Ed25519
 dalvik-exchange --dex --min-sdk-version=29 --output="$build/dex/classes.dex" "$build/classes"
 
 build_app() { # name, manifest

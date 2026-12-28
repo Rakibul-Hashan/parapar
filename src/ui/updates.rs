@@ -1,17 +1,22 @@
-//! Looks for new versions and installs them after a click.
+//! Looks for new versions and installs them, by itself or after a click.
 use super::theme::Palette;
 use super::{system, widgets, App};
 use eframe::egui::{Context, ProgressBar, Spinner, Ui};
 use parapar::engine::Engine;
+use parapar::platform::windows::MainWindow;
 use parapar::update::{self, Release, Version};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-/// GitHub's answer is a few kilobytes.
-const MAX_ANSWER: u64 = 1024 * 1024;
+/// The list is less than a kilobyte.
+const MAX_LIST: u64 = 64 * 1024;
 /// Starting with Windows, the network needs a moment.
 const FIRST_CHECK: Duration = Duration::from_secs(15);
-const NEXT_CHECK: Duration = Duration::from_secs(24 * 60 * 60);
+const NEXT_CHECK: Duration = Duration::from_secs(6 * 60 * 60);
+/// How often to see whether a restart would disturb somebody.
+const NEXT_LOOK: Duration = Duration::from_secs(20);
+/// Without mouse and keyboard for this long, nobody notices the restart.
+const UNUSED: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Clone)]
 enum State {
@@ -20,7 +25,9 @@ enum State {
     Newest,
     Available(Release),
     Downloading(Release, f32),
-    /// The new program is in place and has to be started.
+    /// The new program is in place. It starts when nobody uses this computer.
+    Waiting(Version),
+    /// The new program is in place and has to be started now.
     Installed,
     /// With the release if the download failed, and without if the search did.
     Failed(String, Option<Release>),
@@ -33,7 +40,7 @@ pub struct Updates {
 }
 
 impl Updates {
-    pub fn start(context: &Context, engine: Arc<Engine>) -> Self {
+    pub fn start(context: &Context, engine: Arc<Engine>, window: MainWindow) -> Self {
         let updates = Self { state: Arc::new(Mutex::new(State::Unknown)), context: context.clone() };
         let background = updates.clone();
         std::thread::spawn(move || {
@@ -41,11 +48,21 @@ impl Updates {
             if let Ok(program) = std::env::current_exe() {
                 update::remove_previous(&program);
             }
+            let mut last_check: Option<Instant> = None;
             loop {
-                if engine.settings().find_updates {
+                let settings = engine.settings();
+                if settings.find_updates && last_check.is_none_or(|at| at.elapsed() >= NEXT_CHECK) {
+                    last_check = Some(Instant::now());
                     background.look(false);
+                    if settings.install_updates {
+                        background.install_quietly();
+                    }
                 }
-                std::thread::sleep(NEXT_CHECK);
+                let is_free = || !window.is_shown() && !engine.is_in_use() && system::unused_for() >= UNUSED;
+                if matches!(background.state(), State::Waiting(_)) && is_free() {
+                    background.set(State::Installed);
+                }
+                std::thread::sleep(NEXT_LOOK);
             }
         });
         updates
@@ -64,7 +81,7 @@ impl Updates {
     fn look(&self, is_asked: bool) {
         {
             let mut state = self.state.lock().unwrap();
-            if matches!(*state, State::Checking | State::Downloading(..) | State::Installed) {
+            if matches!(*state, State::Checking | State::Downloading(..) | State::Waiting(_) | State::Installed) {
                 return;
             }
             *state = State::Checking;
@@ -83,12 +100,27 @@ impl Updates {
         std::thread::spawn(move || updates.look(true));
     }
 
+    /// Leaves the restart for later. After a failure, the banner still offers the update,
+    /// and a click there shows what is wrong.
+    fn install_quietly(&self) {
+        let State::Available(release) = self.state() else { return };
+        self.set(State::Downloading(release.clone(), 0.0));
+        self.set(match self.download(&release) {
+            Ok(()) => State::Waiting(release.version),
+            Err(_) => State::Available(release),
+        });
+    }
+
     fn install(&self, release: Release) {
         self.set(State::Downloading(release.clone(), 0.0));
         let updates = self.clone();
         std::thread::spawn(move || {
             // Asks again: the release may have changed since it was found.
-            let result = find_release().and_then(|newest| updates.download(&newest));
+            let result = find_release().and_then(|newest| {
+                // An old list has a valid signature as well.
+                anyhow::ensure!(newest.version > Version::current(), "This is the newest version.");
+                updates.download(&newest)
+            });
             updates.set(match result {
                 Ok(()) => State::Installed,
                 Err(error) => State::Failed(format!("{error:#}"), Some(release)),
@@ -105,7 +137,7 @@ impl Updates {
 }
 
 fn find_release() -> anyhow::Result<Release> {
-    Release::parse(&system::http::get(update::SOURCE, MAX_ANSWER, |_| ())?)
+    Release::read(&system::http::get(&Release::list_address(), MAX_LIST, |_| ())?)
 }
 
 impl App {
@@ -119,21 +151,33 @@ impl App {
 
     /// On every page, but only when there is something to do.
     pub fn update_banner(&mut self, ui: &mut Ui, palette: &Palette) {
-        if matches!(self.updates.state(), State::Available(_) | State::Downloading(..) | State::Failed(_, Some(_))) {
+        if self.has_update_banner() {
             widgets::card(ui, palette, |ui| self.update_row(ui, palette));
         }
     }
 
+    fn has_update_banner(&self) -> bool {
+        matches!(
+            self.updates.state(),
+            State::Available(_) | State::Downloading(..) | State::Waiting(_) | State::Failed(_, Some(_))
+        )
+    }
+
     pub fn update_card(&mut self, ui: &mut Ui, palette: &Palette) {
-        let is_in_banner =
-            matches!(self.updates.state(), State::Available(_) | State::Downloading(..) | State::Failed(_, Some(_)));
+        let is_in_banner = self.has_update_banner();
         widgets::card(ui, palette, |ui| {
             if !is_in_banner {
                 self.update_row(ui, palette);
                 widgets::divider(ui, palette);
             }
-            let detail = "Asks GitHub once a day. Nothing is downloaded or installed until you click.";
-            widgets::toggle_row(ui, "Tell me about new versions", detail, &mut self.settings.find_updates, palette);
+            let detail = "Asks GitHub every six hours.";
+            widgets::toggle_row(ui, "Look for new versions", detail, &mut self.settings.find_updates, palette);
+            if self.settings.find_updates {
+                widgets::divider(ui, palette);
+                let detail = "Only versions signed by the maker of Parapar. The restart waits until this window is closed and nobody uses the PC.";
+                let label = "Install new versions automatically";
+                widgets::toggle_row(ui, label, detail, &mut self.settings.install_updates, palette);
+            }
         });
     }
 
@@ -159,9 +203,18 @@ impl App {
                     }
                 });
             }
+            State::Waiting(version) => {
+                let title = format!("Version {version} is installed");
+                let detail = "It starts by itself when this window is closed and nobody uses the PC.";
+                widgets::row(ui, &title, detail, palette, |ui| {
+                    if ui.add(widgets::primary("Restart now", palette)).clicked() {
+                        self.updates.set(State::Installed);
+                    }
+                });
+            }
             State::Downloading(release, share) => {
                 let title = format!("Downloading version {}", release.version);
-                let detail = format!("{:.1} MB. Parapar restarts when it is done.", release.size as f64 / 1e6);
+                let detail = format!("{:.1} MB", release.size as f64 / 1e6);
                 widgets::row(ui, &title, &detail, palette, |ui| {
                     ui.add(ProgressBar::new(share).desired_width(180.0).desired_height(8.0).fill(palette.ink));
                 });
@@ -188,8 +241,8 @@ impl App {
     }
 
     pub fn page_button(&mut self, ui: &mut Ui) {
-        if ui.button("Download page").on_hover_text(update::DOWNLOAD_PAGE).clicked() {
-            if let Err(error) = system::open_page(update::DOWNLOAD_PAGE) {
+        if ui.button("Download page").on_hover_text(Release::page()).clicked() {
+            if let Err(error) = system::open_page(&Release::page()) {
                 self.error = Some(error.to_string());
             }
         }
