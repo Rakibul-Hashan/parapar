@@ -196,12 +196,16 @@ Port 47810 is used for TCP (all traffic) and UDP (finding other computers with P
 
 ## Publish a new version
 
-On Windows, double-click `Update GitHub.bat`. It uploads the changes in this folder and raises the version when
-the app changed. GitHub Actions (`.github/workflows/release.yml`) then tests, builds and publishes it under
+On Windows, double-click one of these. Both use only Git and the GitHub sign-in that Git keeps.
+
+| File | What it uploads |
+| --- | --- |
+| `Push everything.bat` | All changes in this folder. It raises the version when the app changed. |
+| `Push website.bat` | Only the changes in `website/`. Other changes stay on the PC, and there is no new version. |
+
+When the app changed, GitHub Actions (`.github/workflows/release.yml`) tests, builds and publishes it under
 [Releases](https://github.com/Rakibul-Hashan/parapar/releases). The file names there stay the same, so
 `releases/latest/download/Parapar-Windows.zip` is always the newest version.
-
-The file uses only Git and the GitHub sign-in that Git keeps.
 
 The build needs these [Actions secrets](https://github.com/Rakibul-Hashan/parapar/settings/secrets/actions):
 

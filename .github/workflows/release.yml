@@ -4,6 +4,8 @@ name: Release
 on:
   push:
     branches: [main]
+    # Vercel publishes the website. A change there needs no new version.
+    paths-ignore: [website/**]
   workflow_dispatch:
 
 # Two builds must not publish at the same time.

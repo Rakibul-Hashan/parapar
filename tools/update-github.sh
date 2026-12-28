@@ -1,6 +1,8 @@
 #!/bin/bash
 # Uploads the changes in this folder to GitHub, where Actions builds and publishes a new version.
-# Started by "Update GitHub.bat" with the Bash of Git for Windows. Safe to run again.
+# Started by "Push everything.bat" with the Bash of Git for Windows. Safe to run again.
+# "Push website.bat" starts it with the word "website". It then uploads only that folder, leaves all
+# other changes where they are, and makes no new version.
 # It needs only Git and the GitHub sign-in that Git keeps. Everything it reads from GitHub is public.
 set -uo pipefail
 export LC_ALL=C.UTF-8
@@ -14,6 +16,14 @@ version_files='Cargo.toml|Cargo.lock|CHANGELOG.md'
 secret_path='(\.(p12|pfx|jks|keystore|pem|key)|(^|/)(password\.txt|\.env(\.(local|production))?))$|(^|/)android-signing(/|$)'
 secret_text='BEGIN [A-Z ]*PRIVATE KEY|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60}|MC4CAQAwBQYDK2Vw[A-Za-z0-9+/]{20}'
 max_file_bytes=$((95 * 1024 * 1024)) # GitHub refuses files over 100 MB.
+
+mode=${1:-everything}
+case $mode in
+    everything) scope=(.) ;;
+    website) scope=(website) ;;
+    *) echo "Unknown word: $mode. Use 'website' or nothing." >&2; exit 1 ;;
+esac
+outside=(. ':!website')
 
 temp=$(mktemp -d)
 trap 'rm -rf "$temp"' EXIT
@@ -57,14 +67,14 @@ Move it out of this folder, then run this again."
 save_changes() {
     local changes count leak path size
     summary=
-    changes=$(must_git status --porcelain --untracked-files=all) || exit 1
+    changes=$(must_git status --porcelain --untracked-files=all -- "${scope[@]}") || exit 1
     [ -n "$changes" ] || return 0
     count=$(wc -l <<< "$changes")
-    step "Changes in this folder: $((count))"
+    step "Changes to upload: $((count))"
     head -n 15 <<< "$changes" | sed 's/^/  /'
     [ "$count" -le 15 ] || echo "  and $((count - 15)) more"
 
-    must_git ls-files --modified --others --exclude-standard > "$temp/paths"
+    must_git ls-files --modified --others --exclude-standard -- "${scope[@]}" > "$temp/paths"
     check_paths < "$temp/paths"
     while IFS= read -r path; do
         [ -f "$path" ] || continue
@@ -72,7 +82,7 @@ save_changes() {
         [ "$size" -le "$max_file_bytes" ] || stop "This file is too large for GitHub: $path"
     done < "$temp/paths"
     # This runs before the commit, because a later commit does not remove a key from the history.
-    leak=$(git_ grep --untracked -l -I -E "$secret_text")
+    leak=$(git_ grep --untracked -l -I -E "$secret_text" -- "${scope[@]}")
     case $? in
         0) stop "This file contains a password or key, so nothing was uploaded: $leak
 Remove it from the file, then run this again." ;;
@@ -83,11 +93,25 @@ Remove it from the file, then run this again." ;;
     echo
     summary=$(ask 'What changed? One sentence, or just Enter: ')
     summary=${summary:-Small improvements}
-    must_git add --all
-    commit "$summary"
+    must_git add --all -- "${scope[@]}"
+    # With a path, Git leaves out everything else, also what is already marked for the next commit.
+    if [ "$mode" = website ]; then commit "$summary" -- website; else commit "$summary"; fi
 }
 
-commit() { printf '%s\n' "$1" > "$temp/message"; must_git "${identity[@]}" commit --quiet --cleanup=whitespace --file "$temp/message"; }
+commit() { # message, more words for git
+    printf '%s\n' "$1" > "$temp/message"
+    must_git "${identity[@]}" commit --quiet --cleanup=whitespace --file "$temp/message" "${@:2}"
+}
+
+# Tells which changes stay on this PC when only the website is uploaded.
+name_the_rest() {
+    local rest
+    rest=$(must_git status --porcelain --untracked-files=all -- "${outside[@]}") || exit 1
+    [ -n "$rest" ] || return 0
+    step "Not uploaded, because it is outside the website folder: $(($(wc -l <<< "$rest")))"
+    head -n 15 <<< "$rest" | sed 's/^/  /'
+    echo '  These changes stay on this PC as they are. "Push everything.bat" uploads them.'
+}
 
 app_version() { sed -n 's/^version = "\([0-9]*\.[0-9]*\.[0-9]*\)".*/\1/p' Cargo.toml | head -n 1; }
 has_tag() { git_ rev-parse --quiet --verify "refs/tags/v$1" > /dev/null; }
@@ -194,7 +218,7 @@ $page/runs/$id"
 
 main() {
     [ -e .git ] || stop "This folder has no '.git' folder. Use one made with 'git clone'."
-    local current remote owner page head account_id='' version
+    local current remote owner page head account_id='' version builds=
     current=$(must_git rev-parse --abbrev-ref HEAD) || exit 1
     [ "$current" = "$branch" ] || stop "This folder is on the branch '$current'. Switch to '$branch', then run this again."
     remote=$(git_ config --get remote.origin.url)
@@ -208,9 +232,17 @@ main() {
     identity=(-c "user.name=$owner" -c "user.email=${account_id:+$account_id+}$owner@users.noreply.github.com")
 
     save_changes
+    [ "$mode" = everything ] || name_the_rest
     step "Getting the newest state of $repository"
     merge_github
-    raise_version
+    if [ "$mode" = everything ]; then
+        raise_version
+    elif ! git_ diff --quiet "origin/$branch" HEAD -- "${outside[@]}"; then
+        stop 'Changes of the app are already saved in this folder but not on GitHub yet, and Git can only upload them together
+with the website. Nothing was uploaded, and nothing is lost. Open "Push everything.bat" to upload both.'
+    fi
+    # GitHub starts no build when only the website changed.
+    git_ diff --quiet "origin/$branch" HEAD -- "${outside[@]}" || builds=yes
 
     # Every file that was ever saved is uploaded, not only the current ones.
     must_git log HEAD --name-only --pretty=format: > "$temp/paths"
@@ -223,11 +255,17 @@ $(< "$temp/leaks")"
     head=$(must_git rev-parse HEAD) || exit 1
     if [ "$head" = "$(git_ rev-parse "origin/$branch")" ]; then
         printf '\nNothing new to upload.\n'
+        [ "$mode" = everything ] || return 0
         # The code is there, but its build failed or is still running.
         has_tag "$version" || stop "Version $version is not published yet. Open $page/actions, choose the last Release run and click 'Re-run jobs'."
     else
         step "Uploading to $repository"
         must_git push --quiet origin "HEAD:$branch"
+        if [ -z "$builds" ]; then
+            printf '\n\033[32mDone. The website changes are on GitHub.\033[0m\n'
+            echo 'Vercel now publishes them by itself. That takes a few minutes. The state is on https://vercel.com/dashboard'
+            return 0
+        fi
         wait_for_build "$head"
     fi
 
