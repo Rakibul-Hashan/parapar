@@ -2,6 +2,20 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [SemVer](https://semver.org/).
 
+## [0.9.1] - 2026-12-28
+
+Repairs Parapar for Windows, which did not open.
+
+### Fixed
+
+- `parapar.exe` from the download page crashed at the moment it was started, without a window or a message. This concerns the downloads of 0.6.0, 0.8.0 and 0.9.0. The compiler on GitHub was newer than the one used for testing, and together with its linker it damaged the program in a way that shows on Windows but not in Wine.
+- Those versions cannot start, so they cannot update themselves either. Download this version once by hand. Your settings and paired computers stay.
+
+### Details
+
+- The compiler version is now fixed, a damaged program is refused, and every release has to start on a real Windows computer at GitHub before it is published.
+- The Android app has not changed.
+
 ## [0.9.0] - 2026-12-28
 
 Updates that install by themselves and are signed, on PCs and phones, and an About tab.

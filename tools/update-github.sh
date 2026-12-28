@@ -11,7 +11,7 @@ branch=main
 workflow=release.yml
 api=${PARAPAR_API:-https://api.github.com}
 # A change in one of these needs a new version. The website and the documents do not.
-app_paths=(src android ':!android/signed' assets build.rs Cargo.toml Cargo.lock)
+app_paths=(src android ':!android/signed' assets build.rs Cargo.toml Cargo.lock rust-toolchain.toml)
 version_files='Cargo.toml|Cargo.lock|CHANGELOG.md'
 secret_path='(\.(p12|pfx|jks|keystore|pem|key)|(^|/)(password\.txt|\.env(\.(local|production))?))$|(^|/)android-signing(/|$)'
 secret_text='BEGIN [A-Z ]*PRIVATE KEY|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60}|MC4CAQAwBQYDK2Vw[A-Za-z0-9+/]{20}'

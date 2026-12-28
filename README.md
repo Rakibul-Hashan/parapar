@@ -225,6 +225,7 @@ version signed with the old key that contains the new `assets/update-key.txt`, t
 cargo test                                               # any OS
 cargo build --release                                    # on Windows
 cargo build --release --target x86_64-pc-windows-gnu     # on Linux, needs mingw-w64
+tools/check-exe.sh target/x86_64-pc-windows-gnu/release/parapar.exe   # after it: would Windows start it?
 android/check.sh                                         # the Java code against the real engine
 android/build.sh                                         # both Android apps, on Debian or Ubuntu
 ```

@@ -23,6 +23,7 @@ else
         echo "::warning::There is no earlier Android app. This release has none."
 fi
 
+tools/check-exe.sh target/x86_64-pc-windows-gnu/release/parapar.exe
 cp target/x86_64-pc-windows-gnu/release/parapar.exe README.md CHANGELOG.md LICENSE android/BouncyCastle-LICENSE.txt "$folder/"
 cp assets/fonts/Urbanist-LICENSE.txt assets/fonts/Phosphor-LICENSE.txt "$folder/"
 cp assets/display-driver/LICENSE.txt "$folder/Virtual-Display-Driver-LICENSE.txt"
