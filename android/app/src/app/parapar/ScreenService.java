@@ -39,6 +39,7 @@ import java.util.concurrent.TimeUnit;
 /** Shows the screen of this phone on a PC, also while other apps are open. */
 public final class ScreenService extends Service {
     private static final String STOP = "stop";
+    static final String STOP_WAITING = "stop waiting";
     private static final String CHANNEL = "screen";
     private static final int NOTIFICATION = 1;
     /** Enough to read small text, and light enough for any Wi-Fi. */
@@ -53,7 +54,7 @@ public final class ScreenService extends Service {
         String problem;
         Runnable changed;
 
-        private void set(String pc, boolean isShown, String problem) {
+        void set(String pc, boolean isShown, String problem) {
             this.pc = pc;
             this.isShown = isShown;
             this.problem = problem;
@@ -72,14 +73,25 @@ public final class ScreenService extends Service {
     private WifiManager.WifiLock wifi;
     private volatile Connection connection;
     private boolean isEnded;
+    /** Not null if a PC has opened the phone; it has the connection then. */
+    private RemoteSession session;
 
     /** `consent` is the answer of Android's question whether the screen may be shown. */
     static void start(Context context, Store.Pc pc, Intent consent) {
-        context.startForegroundService(new Intent(context, ScreenService.class)
+        context.startForegroundService(intent(context, pc, consent));
+    }
+
+    /** The same after a PC has opened the phone, which is connected already. */
+    static void startOpened(Context context, Store.Pc pc, Intent consent) {
+        context.startForegroundService(intent(context, pc, consent).putExtra("opened", true));
+    }
+
+    private static Intent intent(Context context, Store.Pc pc, Intent consent) {
+        return new Intent(context, ScreenService.class)
                 .putExtra("name", pc.name)
                 .putExtra("host", pc.host)
                 .putExtra("port", pc.port)
-                .putExtra("consent", consent));
+                .putExtra("consent", consent);
     }
 
     static void stop(Context context) {
@@ -93,13 +105,25 @@ public final class ScreenService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && STOP_WAITING.equals(intent.getAction())) {
+            if (ControlService.current() != null) {
+                ControlService.current().setOpensFromPcs(false);
+            }
+            if (projection == null) {
+                stopSelf();
+            }
+            return START_NOT_STICKY;
+        }
         if (intent == null || STOP.equals(intent.getAction())) {
+            if (RemoteSession.current() != null) {
+                RemoteSession.current().end(null);
+            }
             end(null);
             return START_NOT_STICKY;
         }
         Store.Pc pc = new Store.Pc(
                 intent.getStringExtra("name"), intent.getStringExtra("host"), intent.getIntExtra("port", 0));
-        startForeground(NOTIFICATION, notification(pc.name), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
+        startForeground(NOTIFICATION, notification(this, pc.name), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
         if (projection != null) {
             return START_NOT_STICKY;
         }
@@ -118,7 +142,17 @@ public final class ScreenService extends Service {
                 .createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "parapar");
         wifi.acquire();
         screen = new Screen();
-        connect(pc);
+        if (!intent.getBooleanExtra("opened", false)) {
+            connect(pc);
+            return START_NOT_STICKY;
+        }
+        session = RemoteSession.current();
+        if (session == null) {
+            // It ended in the meantime.
+            end(null);
+        } else {
+            session.show(screen, this);
+        }
         return START_NOT_STICKY;
     }
 
@@ -133,7 +167,7 @@ public final class ScreenService extends Service {
                 try {
                     connection = Connection.open(pc.address(), "PHONE");
                     connection.secure(key);
-                    new ScreenSender(connection, screen, new Jpeg(), new Input()).run(id, store.phoneName());
+                    new ScreenSender(connection, screen, new Jpeg(), new Input(ScreenService.this, screen)).run(id, store.phoneName());
                     problem = null;
                 } catch (Refusal refusal) {
                     problem = refusal.getMessage();
@@ -153,12 +187,16 @@ public final class ScreenService extends Service {
     }
 
     /** Can be called more than once; the first reason counts. */
-    private void end(String problem) {
+    void end(String problem) {
         if (isEnded) {
             return;
         }
         isEnded = true;
-        STATE.set(null, false, problem);
+        if (session != null) {
+            session.end(problem);
+        } else if (RemoteSession.current() == null) {
+            STATE.set(null, false, problem);
+        }
         final Connection open = connection;
         if (open != null) {
             // Closing a socket counts as network use, which Android forbids here.
@@ -178,7 +216,7 @@ public final class ScreenService extends Service {
         if (wifi != null) {
             wifi.release();
         }
-        if (ControlService.current() != null) {
+        if (projection != null && ControlService.current() != null) {
             ControlService.current().release();
         }
         stopForeground(true);
@@ -191,25 +229,40 @@ public final class ScreenService extends Service {
         super.onDestroy();
     }
 
-    private Notification notification(String name) {
-        NotificationManager manager = getSystemService(NotificationManager.class);
+    /** The same notification, while a PC opens the phone and this service cannot run yet. */
+    static void notify(Context context, String name) {
+        context.getSystemService(NotificationManager.class).notify(NOTIFICATION, notification(context, name));
+    }
+
+    static void removeNotification(Context context) {
+        context.getSystemService(NotificationManager.class).cancel(NOTIFICATION);
+    }
+
+    private static Notification notification(Context context, String name) {
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
         manager.createNotificationChannel(new NotificationChannel(
-                CHANNEL, getString(R.string.channel), NotificationManager.IMPORTANCE_LOW));
+                CHANNEL, context.getString(R.string.channel), NotificationManager.IMPORTANCE_LOW));
         PendingIntent open = PendingIntent.getActivity(
-                this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
+                context, 0, new Intent(context, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
         PendingIntent stop = PendingIntent.getService(
-                this, 0, new Intent(this, ScreenService.class).setAction(STOP), PendingIntent.FLAG_IMMUTABLE);
-        return new Notification.Builder(this, CHANNEL)
+                context, 0, new Intent(context, ScreenService.class).setAction(STOP), PendingIntent.FLAG_IMMUTABLE);
+        return new Notification.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.notification)
-                .setContentTitle(getString(R.string.notification, name))
+                .setContentTitle(context.getString(R.string.notification, name))
                 .setContentIntent(open)
                 .setOngoing(true)
-                .addAction(new Notification.Action.Builder(null, getString(R.string.stop), stop).build())
+                .addAction(new Notification.Action.Builder(null, context.getString(R.string.stop), stop).build())
                 .build();
     }
 
+    static Point pictureSize(Context context) {
+        Point size = Display.size(context);
+        float scale = Math.min(1, (float) LONGEST_SIDE / Math.max(size.x, size.y));
+        return new Point(Math.round(size.x * scale) & ~1, Math.round(size.y * scale) & ~1);
+    }
+
     /** Copies the screen into arrays whenever it changes. */
-    private final class Screen implements ScreenSender.Source, DisplayManager.DisplayListener,
+    private final class Screen implements Picture, DisplayManager.DisplayListener,
             ImageReader.OnImageAvailableListener {
         private final HandlerThread thread = new HandlerThread("parapar-frames");
         private final Semaphore available = new Semaphore(0);
@@ -247,9 +300,7 @@ public final class ScreenService extends Service {
         }
 
         private Point pictureSize() {
-            Point size = Display.size(ScreenService.this);
-            float scale = Math.min(1, (float) LONGEST_SIDE / Math.max(size.x, size.y));
-            return new Point(Math.round(size.x * scale) & ~1, Math.round(size.y * scale) & ~1);
+            return ScreenService.pictureSize(ScreenService.this);
         }
 
         private ImageReader createReader(Point size) {
@@ -338,14 +389,15 @@ public final class ScreenService extends Service {
             }
         }
 
-        Point size() {
+        @Override
+        public Point size() {
             synchronized (lock) {
-                return new Point(reader.getWidth(), reader.getHeight());
+                return reader == null ? pictureSize() : new Point(reader.getWidth(), reader.getHeight());
             }
         }
     }
 
-    private static final class Jpeg implements TileEncoder.Compressor {
+    static final class Jpeg implements TileEncoder.Compressor {
         private final ByteArrayOutputStream out = new ByteArrayOutputStream();
 
         @Override
@@ -359,22 +411,34 @@ public final class ScreenService extends Service {
     }
 
     /** Hands over what happens in the window on the PC. */
-    private final class Input implements ScreenSender.Input {
+    static final class Input implements ScreenSender.Input {
+        private final Handler main = new Handler(Looper.getMainLooper());
+        private final Context context;
+        private final Picture picture;
+
+        Input(Context context, Picture picture) {
+            this.context = context;
+            this.picture = picture;
+        }
+
         @Override
         public void handle(final Message message) {
             main.post(new Runnable() {
                 @Override
                 public void run() {
                     ControlService control = ControlService.current();
-                    if (control == null || isEnded) {
+                    if (control == null || STATE.pc == null) {
                         return;
+                    }
+                    if (RemoteSession.current() != null) {
+                        RemoteSession.current().waitForUser();
                     }
                     if (message.type == Message.MOVE) {
                         // From the picture to the whole screen.
-                        Point full = Display.size(ScreenService.this);
-                        Point picture = screen.size();
-                        message.x = Math.max(0, Math.min(full.x - 1, message.x * full.x / picture.x));
-                        message.y = Math.max(0, Math.min(full.y - 1, message.y * full.y / picture.y));
+                        Point full = Display.size(context);
+                        Point size = picture.size();
+                        message.x = Math.max(0, Math.min(full.x - 1, message.x * full.x / size.x));
+                        message.y = Math.max(0, Math.min(full.y - 1, message.y * full.y / size.y));
                     }
                     control.handle(message);
                 }

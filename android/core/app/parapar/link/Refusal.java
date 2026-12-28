@@ -10,7 +10,7 @@ public final class Refusal extends IOException {
         super(reason);
     }
 
-    static void expectAcceptance(Connection connection) throws IOException {
+    public static void expectAcceptance(Connection connection) throws IOException {
         Message answer = Message.read(connection.receive());
         if (answer.type == Message.REFUSE) {
             throw new Refusal(answer.text);

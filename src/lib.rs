@@ -4,6 +4,7 @@ pub mod clipboard;
 pub mod engine;
 pub mod geometry;
 pub mod internet;
+pub mod knock;
 pub mod layout;
 pub mod net;
 pub mod pairing;

@@ -91,6 +91,26 @@ again. The three dots appear only after the message was shown once.
 | Middle button | Home |
 | Keyboard, Ctrl+V | Types and pastes text |
 
+### Open the phone without fetching it
+
+Needs `Parapar-Android-Control.apk`, **Parapar control** turned on, and Android 11 or newer.
+
+1. Once, on the phone: open Parapar and turn on **Let my PCs open this phone**. Allow the notification, and allow
+   Parapar to run in the background.
+2. From then on, on the PC: open the **Phone** page and click **Open** next to the phone.
+3. Unlock the phone in the window with its PIN, password or pattern, and say yes to Android's question about sharing
+   the screen. Both happen on the PC.
+
+The phone must be on and in the same network. What still needs the phone in your hand:
+
+- After a restart, unlock it once. Android does not start the app before that.
+- A fingerprint or your face cannot be used from the PC. Use the PIN, password or pattern.
+- If the phone maker's battery saver or **Force stop** closed Parapar, open the app once.
+
+Android 16 hides the PIN page from the PC, so it is black there. Type the PIN anyway, or draw the pattern over the
+dots. The power button of the phone ends the session at once. **Turn off** in the phone's notification ends the
+permission for every PC, and **Remove** on the PC forgets the phone.
+
 ## Devices on the network
 
 The Computers page lists everything on the same network. Only computers with Parapar open can connect.
@@ -101,7 +121,7 @@ While that page is open, Parapar sends mDNS, NetBIOS and SSDP questions to the l
 ## Known limits in 0.7
 
 - Team works inside one network, not over the internet. It was tested between two Wine desktops only.
-- The Android app was tested in an Android 14 emulator, not on a real phone yet.
+- The Android app was tested in Android 14 and Android 16 emulators, not on a real phone yet.
 - Updating from inside the app was tested in Wine with a test server only. Updates are not signed; they are as
   trustworthy as the GitHub repository they come from.
 - Android 17 with Advanced Protection turned on does not allow Parapar control at all.

@@ -97,7 +97,16 @@ final class Store {
         values.edit().putString("key", encoded).putString("pcs", list.toString()).apply();
     }
 
+    /** Whether the PCs may open this phone without anybody touching it. */
+    boolean opensFromPcs() {
+        return values.getBoolean("opens", false);
+    }
+
+    void setOpensFromPcs(boolean opens) {
+        values.edit().putBoolean("opens", opens).apply();
+    }
+
     void forgetAll() {
-        values.edit().remove("key").remove("pcs").apply();
+        values.edit().remove("key").remove("pcs").remove("opens").apply();
     }
 }

@@ -28,7 +28,19 @@
     <string name="app_info">App info</string>
     <string name="control_name">Parapar control</string>
     <string name="control_summary">Lets your PC tap and type on this phone</string>
-    <string name="control_description">While you show this phone on your PC, Parapar uses this to do what you click and type there: taps, swipes, Back, Home, Recents and text. It does nothing while the screen is not shown. It does not store or send what is on the screen.</string>
+    <string name="control_description">While you show this phone on your PC, Parapar uses this to do what you click and type there: taps, swipes, Back, Home, Recents and text. If you allow your PCs to open this phone, it also waits for them, and shows them the lock screen and Android’s question about the screen. It stores nothing.</string>
+
+    <string name="open_off">Your PCs can also open this phone while it lies somewhere else. The screen switches on, and you unlock it from the PC with your own PIN. Everybody who can use a connected PC can then ask for that.</string>
+    <string name="open_on">Your PCs can open this phone: click “Open” on the Phone page of the PC. A notification stays visible while this is on.</string>
+    <string name="open_allow">Let my PCs open this phone</string>
+    <string name="open_stop">Do not let PCs open it</string>
+    <string name="turn_off">Turn off</string>
+    <string name="waiting_channel">Waiting for your PCs</string>
+    <string name="waiting_notification">Your PCs can open this phone</string>
+    <string name="lock_hint">Android hides this page from the PC.\n\nType the PIN or password of the phone on the PC keyboard, then press Enter.</string>
+    <string name="lock_hint_pattern">Android hides this page from the PC.\n\nDraw your pattern over these dots.</string>
+    <string name="not_unlocked">%1$s opened this phone, but it was not unlocked.</string>
+    <string name="consent_refused">The screen was not shown, because Android’s question was not answered with yes.</string>
 
     <string name="pin_title">Type the PIN</string>
     <string name="pin_text">%1$s shows a PIN now.</string>

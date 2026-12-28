@@ -3,6 +3,7 @@
 use crate::clipboard::{Assembler, Content, Prepared, Progress, Watcher};
 use crate::geometry::{Point, Screen};
 use crate::internet::{self, Internet};
+use crate::knock::{self, Answer, Caller};
 use crate::layout::{Layout, NodeId, Placement};
 use crate::net::{self, Announcement, Discovery, Handshake, Outbox, Receiver};
 use crate::pairing::{self, printable, Introduction, Joined, Offer};
@@ -11,7 +12,7 @@ use crate::projector;
 use crate::protocol::{Button, Key, Message, SCREEN_VERSION, VERSION};
 use crate::router::{Action, Outcome, Router};
 use crate::scan::{self, DeviceKind, Found};
-use crate::settings::{random, GroupKey, Settings};
+use crate::settings::{random, GroupKey, KnownPhone, Settings};
 use crate::stage::Stage;
 use anyhow::{bail, ensure, Context, Result};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -50,6 +51,10 @@ const PHONE_TAG: &[u8] = b"PHONE";
 const REMOTE_TAG: &[u8] = b"REMOTE";
 /// Phones that can be connected at the same time.
 const MAX_PHONES: usize = 4;
+/// Phones that are remembered; the oldest ones make room.
+const MAX_KNOWN_PHONES: usize = 16;
+/// How long a phone that has agreed may take to connect.
+const PHONE_ARRIVAL: Duration = Duration::from_secs(15);
 /// Wrong PINs allowed before pairing requests are refused for a while.
 const PAIRING_FAILURES: u32 = 3;
 const PAIRING_COOLDOWN: Duration = Duration::from_secs(60);
@@ -90,10 +95,13 @@ struct State {
     showing: Option<Showing>,
     /// Connections from phones, by a number of their own.
     phones: HashMap<u64, Phone>,
+    /// Phones that are being asked to show their screen.
+    opening: HashSet<NodeId>,
     remote: remote::Remote,
 }
 
 struct Phone {
+    id: NodeId,
     name: String,
     purpose: PhoneUse,
     outbox: Outbox,
@@ -225,6 +233,9 @@ pub struct Snapshot {
     pub showing: Option<String>,
     /// Number, name and use of every connected phone.
     pub phones: Vec<(u64, String, PhoneUse)>,
+    /// Phones that can be opened from here and are not in use: id, name, and
+    /// whether one is being opened.
+    pub known_phones: Vec<(NodeId, String, bool)>,
     pub locked: bool,
     pub transfer: Option<(bool, String, Progress)>,
     pub pairing: Pairing,
@@ -355,6 +366,7 @@ impl Engine {
                 projections: HashMap::new(),
                 showing: None,
                 phones: HashMap::new(),
+                opening: HashSet::new(),
                 remote: remote::Remote::default(),
             }),
             path,
@@ -550,9 +562,14 @@ impl Engine {
             .collect();
         let mut phones: Vec<_> = state.phones.iter().map(|(id, p)| (*id, p.name.clone(), p.purpose)).collect();
         phones.sort_by(|a, b| (&a.1, a.0).cmp(&(&b.1, b.0)));
+        let known_phones = state.settings.phones.iter()
+            .filter(|known| state.phones.values().all(|phone| phone.id != known.id))
+            .map(|known| (known.id, known.name.clone(), state.opening.contains(&known.id)))
+            .collect();
         Snapshot {
             computers,
             phones,
+            known_phones,
             devices: state.devices(),
             scanning: state.scan.running,
             addresses: state.settings.addresses.clone(),
@@ -654,6 +671,8 @@ impl Engine {
             phone.outbox.close();
         }
         state.settings.group_key = key;
+        // They only know the previous key.
+        state.settings.phones.clear();
         state.router.layout = layout;
         state.unsaved = true;
     }
@@ -1185,11 +1204,18 @@ impl Engine {
     }
 
     fn serve_phone(self: &Arc<Self>, stream: TcpStream) -> Result<()> {
+        let address = stream.peer_addr()?.ip();
         let key = self.lock().settings.group_key.clone();
         let (mut receiver, outbox) = net::secure_screen(stream, &key.0, Handshake::Responder)?;
-        let (version, name, purpose) = match receiver.receive()? {
-            Message::PhoneShows { version, name, .. } => (version, name, PhoneUse::Shown),
-            Message::PhoneControls { version, name, .. } => (version, name, PhoneUse::Controls),
+        let (version, id, name, purpose) = match receiver.receive()? {
+            Message::PhoneShows { version, id, name } => (version, id, name, PhoneUse::Shown),
+            Message::PhoneControls { version, id, name } => (version, id, name, PhoneUse::Controls),
+            Message::PhoneWaits { id, name, port, .. } => {
+                self.remember_phone(KnownPhone { id, name: printable(&name), address, port });
+                outbox.send(Message::ScreenAccept);
+                outbox.close();
+                return Ok(());
+            }
             _ => bail!("unexpected first message"),
         };
         let mut state = self.lock();
@@ -1209,7 +1235,8 @@ impl Engine {
         }
         let number = u64::from_le_bytes(random());
         let name = printable(&name);
-        state.phones.insert(number, Phone { name: name.clone(), purpose, outbox: outbox.clone() });
+        state.opening.remove(&id);
+        state.phones.insert(number, Phone { id, name: name.clone(), purpose, outbox: outbox.clone() });
         drop(state);
         (self.changed)();
         let result = match purpose {
@@ -1220,6 +1247,84 @@ impl Engine {
         self.lock().phones.remove(&number);
         (self.changed)();
         result
+    }
+
+    /// A port of zero means that the phone does not wait any more.
+    fn remember_phone(&self, phone: KnownPhone) {
+        let mut state = self.lock();
+        let phones = &mut state.settings.phones;
+        phones.retain(|known| known.id != phone.id);
+        if phone.port != 0 {
+            if phones.len() >= MAX_KNOWN_PHONES {
+                phones.remove(0);
+            }
+            phones.push(phone);
+        }
+        state.unsaved = true;
+        drop(state);
+        (self.changed)();
+    }
+
+    /// Removes a phone from the list. It comes back when it connects to the network again.
+    pub fn forget_phone(&self, id: NodeId) {
+        let mut state = self.lock();
+        state.settings.phones.retain(|known| known.id != id);
+        state.unsaved = true;
+        drop(state);
+        (self.changed)();
+    }
+
+    /// Asks a phone to show its screen here. The phone then connects like
+    /// always, so the picture and the input take the usual way.
+    pub fn open_phone(self: &Arc<Self>, id: NodeId) {
+        let mut state = self.lock();
+        let Some(phone) = state.settings.phones.iter().find(|known| known.id == id).cloned() else { return };
+        if !state.opening.insert(id) {
+            return;
+        }
+        drop(state);
+        (self.changed)();
+        let engine = self.clone();
+        std::thread::spawn(move || {
+            let result = engine.ask_phone(&phone);
+            engine.lock().opening.remove(&id);
+            match result {
+                Ok(()) => (engine.changed)(),
+                Err(error) => engine.notify(format!("{} was not opened: {error}", phone.name)),
+            }
+        });
+    }
+
+    fn ask_phone(&self, phone: &KnownPhone) -> Result<()> {
+        let settings = self.settings();
+        ensure!(settings.accept_phones, "phones are switched off on this page");
+        let caller = Caller { key: &settings.group_key, name: &settings.name, port: settings.port };
+        let known = knock::knock(SocketAddr::new(phone.address, phone.port), phone.id, &caller);
+        let answer = match known {
+            Ok(answer @ (Answer::Opening | Answer::Busy)) => answer,
+            // Routers give a phone another address now and then.
+            _ => {
+                let (address, answer) = knock::search(phone.port, phone.id, &caller)
+                    .context("it does not answer. Check that it is switched on and uses the same Wi-Fi")?;
+                let mut state = self.lock();
+                if let Some(known) = state.settings.phones.iter_mut().find(|known| known.id == phone.id) {
+                    known.address = address;
+                    state.unsaved = true;
+                }
+                answer
+            }
+        };
+        ensure!(answer != Answer::Busy, "it is showing its screen on a PC already");
+        let deadline = Instant::now() + PHONE_ARRIVAL;
+        // `serve_phone` removes it when the phone arrives.
+        while self.lock().opening.contains(&phone.id) {
+            ensure!(
+                Instant::now() < deadline,
+                "it answered, but could not connect to this PC. The Windows firewall may block Parapar"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        Ok(())
     }
 
     fn show_phone(

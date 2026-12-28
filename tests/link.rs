@@ -3,6 +3,7 @@ use anyhow::Result;
 use parapar::clipboard::{Content, Format};
 use parapar::engine::{Engine, Pairing, PhoneUse};
 use parapar::geometry::{Point, Rect, Screen};
+use parapar::knock::{knock, Answer, Caller};
 use parapar::layout::NodeId;
 use parapar::platform::{
     Capture, ExtraMonitors, InputEvent, Notice, Platform, PointerCommand, Projection, RemoteEvent, RemoteView, Viewer,
@@ -10,7 +11,7 @@ use parapar::platform::{
 };
 use parapar::protocol::{Button, Key, Message, PhoneButton, PointerShape};
 use parapar::scan::DeviceKind;
-use parapar::settings::Settings;
+use parapar::settings::{GroupKey, Settings};
 use parapar::stage::Stage;
 use std::io::{BufRead, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
@@ -457,10 +458,14 @@ impl Phone {
         writeln!(self.process.stdin.as_ref().unwrap(), "{command}").unwrap();
     }
 
-    fn expect(&mut self, line: &str) {
+    fn next(&mut self) -> String {
         let said = self.lines.next().expect("the phone stopped").unwrap();
         println!("phone: {said}");
-        assert_eq!(said, line);
+        said
+    }
+
+    fn expect(&mut self, line: &str) {
+        assert_eq!(self.next(), line);
     }
 
     /// Asks for a PIN and enters it after `change`.
@@ -536,6 +541,39 @@ fn the_android_code_works_with_this_engine() {
     eventually("release of what was held", || {
         desk.desktop.has(Seen::Button(Button::Left, false)) && desk.desktop.has(Seen::Key(30, false))
     });
+
+    // Opened from the PC, without anybody at the phone.
+    phone.tell("wait free");
+    let port: u16 = phone.next().strip_prefix("waiting ").unwrap().parse().unwrap();
+    let known = || desk.engine.snapshot().known_phones;
+    eventually("the waiting phone", || !known().is_empty());
+    let id = known()[0].0;
+    assert_eq!(known(), [(0xFEDC_BA98_7654_3210, "Pixel".to_owned(), false)]);
+    desk.engine.open_phone(id);
+    phone.expect("opened by desk 127.0.0.1 true");
+    assert!(known()[0].2, "it is being opened");
+    phone.tell("show");
+    eventually("the opened phone", || phones().len() == 1 && known().is_empty());
+    act(WindowEvent::Closed);
+    phone.expect("ended The computer ended the connection.");
+    eventually("the end", || known().len() == 1);
+    assert_eq!(desk.engine.snapshot().notice, None);
+
+    // Somebody else on the network, and somebody who asks for another phone.
+    let address = (Ipv4Addr::LOCALHOST, port).into();
+    let key = desk.engine.settings().group_key;
+    let caller = |key| Caller { key, name: "desk", port: 1 };
+    assert!(knock(address, id, &caller(&GroupKey([7; 32]))).is_err());
+    phone.expect("refused the keys do not match");
+    assert_eq!(knock(address, id ^ 1, &caller(&key)).unwrap(), Answer::OtherPhone);
+
+    phone.tell("wait busy");
+    phone.next();
+    desk.engine.open_phone(id);
+    phone.expect("opened by desk 127.0.0.1 true");
+    eventually("the reason", || desk.engine.snapshot().notice.is_some_and(|n| n.contains("already")));
+    desk.engine.forget_phone(id);
+    assert!(known().is_empty());
 
     desk.engine.update_settings(&Settings { accept_phones: false, ..desk.engine.settings() });
     phone.tell("control");

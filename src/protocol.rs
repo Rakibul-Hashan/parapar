@@ -95,6 +95,11 @@ pub enum Message {
     Text(String),
     PhoneButton(PhoneButton),
 
+    // Added in 0.7.0.
+    /// First message: this computer may ask the phone to show its screen, on
+    /// this port. Zero takes that back. Nothing follows but the answer.
+    PhoneWaits { version: u16, id: NodeId, name: String, port: u16 },
+
     // Added in 0.7.0. Like the others, on connections of their own.
     /// Seeing and controlling the computer of a teammate. The pictures and the
     /// input use the messages above.
