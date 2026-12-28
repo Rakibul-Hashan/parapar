@@ -102,6 +102,21 @@ pub struct Settings {
     pub control: Control,
     pub exchange: Exchange,
     pub layout: Layout,
+    /// Others on the network may ask to see and control this computer.
+    pub accept_remote: bool,
+    /// Computers that have proved with a code who they are.
+    pub teammates: Vec<Teammate>,
+}
+
+/// Allows nothing by itself: the person at the computer is asked every time.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Teammate {
+    pub id: NodeId,
+    pub name: String,
+    /// Known to these two computers only.
+    pub key: GroupKey,
+    /// Where it was last, for networks that block discovery.
+    pub address: Option<String>,
 }
 
 impl Default for Switching {
@@ -150,6 +165,8 @@ impl Default for Settings {
             control: Control::default(),
             exchange: Exchange::default(),
             layout: Layout::default(),
+            accept_remote: true,
+            teammates: Vec::new(),
         }
     }
 }
@@ -251,6 +268,8 @@ mod tests {
         settings.layout.upsert(settings.id, "pc", &Screen { monitors: vec![monitor] });
         let address = IpAddr::from([192, 168, 0, 7]);
         settings.phones.push(KnownPhone { id: u64::MAX - 1, name: "Pixel".into(), address, port: 47811 });
+        let teammate = Teammate { id: 7, name: "mate".into(), key: GroupKey([9; 32]), address: None };
+        settings.teammates.push(teammate);
         settings.save(&path).unwrap();
         assert_eq!(Settings::load(&path), settings);
 

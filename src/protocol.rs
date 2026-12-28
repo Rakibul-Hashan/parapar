@@ -99,6 +99,23 @@ pub enum Message {
     /// First message: this computer may ask the phone to show its screen, on
     /// this port. Zero takes that back. Nothing follows but the answer.
     PhoneWaits { version: u16, id: NodeId, name: String, port: u16 },
+
+    // Added in 0.7.0. Like the others, on connections of their own.
+    /// Seeing and controlling the computer of a teammate. The pictures and the
+    /// input use the messages above.
+    Remote(RemoteMessage),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RemoteMessage {
+    /// Proves from now on who the other computer is.
+    Key([u8; 32]),
+    /// The person there agreed. `control` is false if they only show it.
+    Accept { control: bool, monitors: u8 },
+    /// Show this monitor from now on.
+    Monitor(u8),
+    /// Text for the clipboard; long text takes several messages.
+    Clip { text: String, last: bool },
 }
 
 /// The picture of the pointer, as rows of blue, green, red, opacity. Colours

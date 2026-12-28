@@ -22,6 +22,18 @@ What changed in each version is under **What's new** in the app, and in `CHANGEL
 | Backspace | Return to this computer |
 | L | Pause or resume switching |
 
+## The PC of a teammate
+
+The **Team** page shows and controls the PC of someone else on the same Wi-Fi or network. No server is involved.
+
+1. Open Parapar 0.7 on both PCs. Yours lists the other one under **Team**; click **Connect**.
+2. The first time, the other PC shows a code. Your teammate tells it to you and you type it in.
+3. Your teammate chooses **Allow mouse and keyboard** or **Only let them watch**. They are asked every time.
+4. Either of you ends it: close the window, or click **Stop** at the top of the shared screen.
+
+Teammates do not join your group: the pointer does not cross to their PC and the clipboard is not shared. Only text
+that is copied or pasted in the window with Ctrl+C and Ctrl+V travels. Turn requests off with **Let teammates ask**.
+
 ## Another PC as a monitor
 
 The **Extend** page is a separate mode. Instead of controlling the other PC, it uses its screen.
@@ -86,8 +98,9 @@ While that page is open, Parapar sends mDNS, NetBIOS and SSDP questions to the l
 30 seconds. It opens no connections to the devices and sends nothing outside the network. Turn it off with
 **Find all devices**.
 
-## Known limits in 0.6
+## Known limits in 0.7
 
+- Team works inside one network, not over the internet. It was tested between two Wine desktops only.
 - The Android app was tested in an Android 14 emulator, not on a real phone yet.
 - Updating from inside the app was tested in Wine with a test server only. Updates are not signed; they are as
   trustworthy as the GitHub repository they come from.
@@ -108,6 +121,8 @@ While that page is open, Parapar sends mDNS, NetBIOS and SSDP questions to the l
 - The PIN is used once, for a SPAKE2 key exchange. A computer that does not know it learns nothing, and
   three wrong attempts block pairing for a minute.
 - `%APPDATA%\Parapar\settings.toml` contains the group key, so do not share that file.
+- Teammates do not get the group key. Each pair has a key of its own, made with SPAKE2 and a code that is used once.
+  The key only proves who asks; somebody at the PC still has to allow every session.
 - Content that password managers mark as private is never sent.
 
 ## How it works
@@ -120,6 +135,7 @@ While that page is open, Parapar sends mDNS, NetBIOS and SSDP questions to the l
 | `src/net.rs` | Encrypted transport (`Noise_NNpsk0_25519_ChaChaPoly_BLAKE2s`) and discovery |
 | `src/pairing.rs` | PIN pairing |
 | `src/scan.rs` | Finding and naming other devices on the network |
+| `src/remote.rs`, `src/engine/remote.rs` | Seeing and controlling the PC of a teammate |
 | `src/projector.rs` | Sending a monitor to another PC and showing it there |
 | `src/video.rs`, `src/stage.rs` | Compressing the changes of a picture, and drawing it |
 | `android/core/` | The connection and the picture format in Java, without Android |

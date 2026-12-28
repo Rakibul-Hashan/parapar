@@ -6,7 +6,8 @@ use parapar::geometry::{Point, Rect, Screen};
 use parapar::knock::{knock, Answer, Caller};
 use parapar::layout::NodeId;
 use parapar::platform::{
-    Capture, ExtraMonitors, InputEvent, Platform, PointerCommand, Projection, Viewer, WindowEvent,
+    Capture, ExtraMonitors, InputEvent, Notice, Platform, PointerCommand, Projection, RemoteEvent, RemoteView, Viewer,
+    WindowEvent,
 };
 use parapar::protocol::{Button, Key, Message, PhoneButton, PointerShape};
 use parapar::scan::DeviceKind;
@@ -18,6 +19,9 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+#[path = "link/remote.rs"]
+mod remote;
 
 #[derive(Debug, Clone, PartialEq)]
 enum Seen {
@@ -39,6 +43,8 @@ struct Desktop {
     capture_position: Mutex<Option<Point>>,
     viewer: Mutex<Option<OpenViewer>>,
     phone: Mutex<Option<PhoneWindow>>,
+    remote: Mutex<Option<remote::Opened>>,
+    notice: Arc<Mutex<Option<remote::Sign>>>,
 }
 
 impl Desktop {
@@ -116,6 +122,25 @@ impl Platform for Desktop {
         *self.viewer.lock().unwrap() = Some((stage, closed));
         Ok(Box::new(Window))
     }
+    /// A second monitor of half the size is on the left.
+    fn open_monitor(&self, number: usize) -> Result<(Box<dyn Capture>, Point)> {
+        let (width, height) = (self.size.0 as u32, self.size.1 as u32);
+        let (size, x) = if number == 0 { ((width, height), 0) } else { ((width / 2, height / 2), -self.size.0 / 2) };
+        Ok((Box::new(Stripes { size, step: 0 }), Point { x, y: 0 }))
+    }
+    fn open_remote_window(
+        &self,
+        stage: Arc<Mutex<Stage>>,
+        view: RemoteView,
+        events: Box<dyn Fn(RemoteEvent) + Send>,
+    ) -> Result<Box<dyn Viewer>> {
+        *self.remote.lock().unwrap() = Some(remote::Opened { stage, view, events });
+        Ok(Box::new(Window))
+    }
+    fn open_notice(&self, text: &str, stop: Box<dyn Fn() + Send>) -> Result<Box<dyn Notice>> {
+        *self.notice.lock().unwrap() = Some(remote::Sign { text: text.into(), stop });
+        Ok(Box::new(remote::Shown(self.notice.clone())))
+    }
 }
 
 /// A monitor with a picture that changes all the time.
@@ -179,6 +204,8 @@ impl Pc {
             capture_position: Mutex::default(),
             viewer: Mutex::default(),
             phone: Mutex::default(),
+            remote: Mutex::default(),
+            notice: Arc::default(),
         });
         let engine = Engine::new(path, folder.join("received"), desktop.clone(), Box::new(|| ()));
         engine.start();

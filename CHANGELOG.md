@@ -2,6 +2,25 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [SemVer](https://semver.org/).
 
+## [0.7.0] - 2026-12-28
+
+See and control the PC of a teammate on the same Wi-Fi.
+
+### Added
+
+- The **Team** page lists every PC with Parapar on the network. **Connect** opens the other PC in a window, with mouse and keyboard, without a server and without joining your group of computers.
+- The first time, your teammate tells you a six-digit code. After that they only click Allow. They are asked every time, and choose between mouse and keyboard, or only watching.
+- While someone is connected, a sign with a Stop button stays at the top of the shared screen.
+- If the other PC has several monitors, buttons below the picture choose the one to see.
+- Text copied with Ctrl+C in the window can be pasted on your PC, and your text can be pasted there with Ctrl+V. Other things that are copied stay where they are. The Clipboard switch turns this off as well.
+
+### Details
+
+- Every pair of teammates has a key of its own. It opens nothing by itself, and Forget removes it.
+- Both PCs need version 0.7. It works inside one network, not over the internet.
+- The login screen, UAC prompts and programs that run as administrator cannot be controlled, unless Parapar runs as administrator there.
+- Tested between two simulated desktops (Wine), not on real PCs yet. The choice of monitor was only tested without real monitors.
+
 ## [0.6.0] - 2026-12-27
 
 Updates from inside the app, and an Android app that installs with fewer warnings.

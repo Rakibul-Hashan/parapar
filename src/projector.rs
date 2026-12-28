@@ -118,8 +118,15 @@ fn send_updates(capture: &mut dyn Capture, outbox: &Outbox, shown: &AtomicU64, s
     Ok(())
 }
 
-/// Shows what arrives until the connection ends.
-pub fn show(receiver: &mut Receiver, outbox: &Outbox, stage: &Mutex<Stage>, viewer: &dyn Viewer) -> Result<()> {
+/// Shows what arrives until the connection ends. `other` gets the messages that
+/// are not about the picture, and returns false if they are not expected.
+pub fn show(
+    receiver: &mut Receiver,
+    outbox: &Outbox,
+    stage: &Mutex<Stage>,
+    viewer: &dyn Viewer,
+    mut other: impl FnMut(Message) -> bool,
+) -> Result<()> {
     let mut data = Vec::new();
     let mut shown = 0u64;
     let mut size = (0, 0);
@@ -151,7 +158,8 @@ pub fn show(receiver: &mut Receiver, outbox: &Outbox, stage: &Mutex<Stage>, view
                 change_pointer(stage, viewer, |stage| stage.shape = shape);
             }
             Message::Ping(sent) => outbox.send(Message::Pong(sent)),
-            _ => bail!("unexpected message"),
+            Message::ScreenRefuse(reason) => bail!("{}", printable(&reason)),
+            message => ensure!(other(message), "unexpected message"),
         }
     }
 }
