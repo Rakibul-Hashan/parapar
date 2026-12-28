@@ -2,6 +2,18 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [SemVer](https://semver.org/).
 
+## [0.9.0] - 2026-12-28
+
+### Added
+
+- An **About** tab with three parts: what Parapar is and who makes it, What's new, and a Roadmap of what is planned. Mac support is on it.
+- Links to the maker's website, LinkedIn, Facebook and Buy Me a Coffee, in the About tab and at the end of the Android app.
+
+### Changed
+
+- What's new moved from the star button at the top right into the About tab.
+- The tabs no longer cover the name of the app in a small window.
+
 ## [0.8.0] - 2026-12-28
 
 See and control the PC of a teammate on another Wi-Fi, and get in without asking where they allow it.

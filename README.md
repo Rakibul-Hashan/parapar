@@ -14,7 +14,8 @@ The name is a working title.
 4. Push the pointer past the edge where two screens touch.
 
 Closing the window keeps sharing on. Use the icon in the notification area to open it again or to exit.
-What changed in each version is under **What's new** in the app, and in `CHANGELOG.md`.
+What changed in each version is under **About > What's new** in the app, and in `CHANGELOG.md`.
+What is planned, Mac support for example, is under **About > Roadmap**, and in `ROADMAP.md`.
 
 | Ctrl + Alt + Shift + | Action |
 | --- | --- |
@@ -74,7 +75,7 @@ If the screen stays black after an update of the graphics driver, start Windows 
 
 Parapar asks GitHub once a day whether there is a newer release, and shows it in the window. **Update now** downloads
 `Parapar-Windows.zip`, compares it with the SHA-256 digest that GitHub reports, replaces `parapar.exe` and restarts.
-Turn the question off under **What's new**. If the folder of `parapar.exe` cannot be changed, move it to one that can,
+Turn the question off under **About > What's new**. If the folder of `parapar.exe` cannot be changed, move it to one that can,
 such as Documents.
 
 ## Android phones
@@ -227,3 +228,12 @@ The display driver in `assets/display-driver/` is the unchanged release 25.7.23 
 the MIT license in the same folder. The JPEG encoder `jpeg-encoder` is based in part on the work of the
 Independent JPEG Group.
 The Android app includes parts of Bouncy Castle under the MIT license, see `android/BouncyCastle-LICENSE.txt`.
+
+## Support and contact
+
+Parapar is made by Rakibul Hashan Rabbi. If you like it, you can
+[buy me a coffee](https://www.buymeacoffee.com/rakibulhashanrabbi).
+
+[Website](https://rakibulhashanrabbi.com/) ·
+[LinkedIn](https://www.linkedin.com/in/rakibulhashanrabbi/) ·
+[Facebook](https://www.facebook.com/rakibulhashanrabbi/)

@@ -16,6 +16,10 @@ final class Ui {
     static final String KEYBOARD = "\uE2D8";
     static final String CLOSE = "\uE4F6";
     static final String ARROW = "\uE06C";
+    static final String COFFEE = "\uE1C2";
+    static final String GLOBE = "\uE288";
+    static final String LINKEDIN = "\uE2EE";
+    static final String FACEBOOK = "\uE226";
 
     private static Typeface regular;
     private static Typeface medium;

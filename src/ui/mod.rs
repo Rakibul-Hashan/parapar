@@ -1,4 +1,5 @@
 //! The application window. It shows engine snapshots and sends commands back.
+mod about;
 mod computers;
 mod devices;
 mod extend;
@@ -24,6 +25,8 @@ use std::time::Instant;
 use std::sync::{mpsc, Arc, OnceLock, Weak};
 use theme::{icon, Palette};
 
+/// The logo with the name of the app, and some space.
+const NAME_WIDTH: f32 = 124.0;
 const ICON: &[u8] = include_bytes!("../../assets/icon.png");
 
 #[derive(Default)]
@@ -81,8 +84,8 @@ pub fn run() -> Result<()> {
     let native = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Parapar")
-            .with_inner_size([1080.0, 740.0])
-            .with_min_inner_size([940.0, 640.0])
+            .with_inner_size([1140.0, 740.0])
+            .with_min_inner_size([1000.0, 640.0])
             .with_icon(egui::IconData { rgba: icon.into_raw(), width, height }),
         centered: true,
         ..Default::default()
@@ -150,11 +153,11 @@ enum Page {
     Clipboard,
     Control,
     General,
-    News,
+    About,
 }
 
 impl Page {
-    const TABS: [(Page, &'static str); 8] = [
+    const TABS: [(Page, &'static str); 9] = [
         (Page::Computers, "Computers"),
         (Page::Extend, "Extend"),
         (Page::Phones, "Phone"),
@@ -163,6 +166,7 @@ impl Page {
         (Page::Clipboard, "Clipboard"),
         (Page::Control, "Mouse & display"),
         (Page::General, "General"),
+        (Page::About, "About"),
     ];
 }
 
@@ -173,6 +177,8 @@ struct App {
     grain: TextureHandle,
     starts_hidden: bool,
     page: Page,
+    /// What the About page shows.
+    about: about::Section,
     /// Edited copy; sent to the engine whenever it differs from `applied`.
     settings: Settings,
     applied: Settings,
@@ -207,6 +213,7 @@ impl App {
             grain: shapes::load_grain(context),
             starts_hidden,
             page: Page::Computers,
+            about: about::Section::default(),
             port_in_use: settings.port,
             applied: settings.clone(),
             settings,
@@ -227,14 +234,18 @@ impl App {
     fn top_bar(&mut self, ui: &mut Ui, snapshot: &Snapshot, palette: &Palette) {
         let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::hover());
         let part = |layout| UiBuilder::new().max_rect(bar).layout(layout);
+        // The width of the tabs is known after the first frame.
+        let id = ui.scope_id().with("tabs");
+        let width: f32 = ui.data(|data| data.get_temp(id)).unwrap_or(840.0);
+        // Narrow windows have room for the symbols beside the tabs, but not for the words.
+        let has_room = bar.width() - width >= 2.0 * NAME_WIDTH;
         ui.scope_builder(part(Layout::left_to_right(Align::Center)), |ui| {
             ui.add(egui::Image::new(&self.logo).fit_to_exact_size(vec2(32.0, 32.0)));
-            ui.label(theme::bold("Parapar", 19.0));
+            if has_room {
+                ui.label(theme::bold("Parapar", 19.0));
+            }
         });
         ui.scope_builder(part(Layout::right_to_left(Align::Center)), |ui| {
-            if widgets::round_button(ui, icon::SPARKLE, "What's new", self.page == Page::News, palette).clicked() {
-                self.page = Page::News;
-            }
             let (symbol, label) = if snapshot.locked {
                 (icon::PLAY, "Sharing is paused. Click to resume.")
             } else {
@@ -243,13 +254,10 @@ impl App {
             if widgets::round_button(ui, symbol, label, snapshot.locked, palette).clicked() {
                 self.engine.set_locked(!snapshot.locked);
             }
-            if snapshot.locked {
+            if snapshot.locked && has_room {
                 ui.label(RichText::new("Paused").color(palette.muted));
             }
         });
-        // Centred in the window; the width is known after the first frame.
-        let id = ui.scope_id().with("tabs");
-        let width: f32 = ui.data(|data| data.get_temp(id)).unwrap_or(640.0);
         let tabs = Rect::from_center_size(bar.center(), vec2(width, bar.height()));
         let builder = UiBuilder::new().max_rect(tabs).layout(Layout::left_to_right(Align::Center));
         let shown = ui.scope_builder(builder, |ui| {

@@ -21,10 +21,13 @@ impl App {
             Page::Switching => ("Switching", "How the pointer moves from one computer to another."),
             Page::Clipboard => ("Clipboard", "Copy on one computer, paste on another."),
             Page::Control => ("Mouse & display", "While you control another computer from this one."),
-            Page::News => ("What's new", "Every change, newest version first."),
+            Page::About => self.about.heading(),
             Page::General | Page::Computers => ("General", "This computer and its connections."),
         };
         widgets::title(ui, title, subtitle, palette);
+        if page == Page::About {
+            self.about_sections(ui, palette);
+        }
         let area = ui.available_rect_before_wrap();
         let (left, right) = area.split_left_right_at_x(area.right() - HERO_WIDTH);
         let hero = Rect::from_min_size(right.min, vec2(HERO_WIDTH, (area.height() - 24.0).min(400.0)));
@@ -39,10 +42,7 @@ impl App {
                     Page::Switching => self.switching_page(ui, palette),
                     Page::Clipboard => self.clipboard_page(ui, palette),
                     Page::Control => self.control_page(ui, palette),
-                    Page::News => {
-                        self.update_card(ui, palette);
-                        news_page(ui, palette);
-                    },
+                    Page::About => self.about_page(ui, palette),
                     Page::General | Page::Computers => self.general_page(ui, snapshot, palette),
                 }
                 ui.add_space(18.0);
@@ -115,7 +115,7 @@ impl App {
                 let text = format!("The pointer moves at {:.2}× speed on other computers", s.control.pointer_speed);
                 ("Now", text, &shapes::PINK, Art::Fans)
             }
-            Page::News => ("Installed", format!("Version {}", env!("CARGO_PKG_VERSION")), &shapes::CORAL, Art::Rings),
+            Page::About => self.about.summary(),
             Page::General | Page::Computers => {
                 ("Seen by others as", s.name.clone(), &shapes::VIOLET, Art::Chain)
             }
@@ -292,33 +292,6 @@ impl App {
             Ok(()) => super::tray::quit(),
             Err(error) => self.error = Some(error.to_string()),
         }
-    }
-}
-
-/// The change log that is also shipped as a file, newest version first.
-fn news_page(ui: &mut Ui, palette: &Palette) {
-    // The part before the first version only explains the file.
-    for release in include_str!("../../CHANGELOG.md").split("\n## ").skip(1) {
-        let mut lines = release.lines();
-        widgets::card(ui, palette, |ui| {
-            ui.add_space(6.0);
-            let version = lines.next().unwrap_or_default().replace(['[', ']'], "");
-            ui.label(theme::bold(&version, 18.0));
-            for line in lines.filter(|line| !line.trim().is_empty()) {
-                if let Some(heading) = line.strip_prefix("### ") {
-                    ui.add_space(6.0);
-                    ui.label(theme::bold(heading, 14.0).color(palette.muted));
-                } else if let Some(item) = line.strip_prefix("- ") {
-                    ui.horizontal_top(|ui| {
-                        ui.label(RichText::new("•").color(palette.muted));
-                        ui.add(egui::Label::new(item.replace("**", "").replace('`', "")).wrap());
-                    });
-                } else {
-                    ui.label(line);
-                }
-            }
-            ui.add_space(6.0);
-        });
     }
 }
 
