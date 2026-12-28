@@ -1,3 +1,11 @@
+// Vercel gives the project's own domain, without the protocol. A custom domain replaces the vercel.app one by itself.
+const vercelHost = process.env.VERCEL_PROJECT_PRODUCTION_URL
+
+/** The full address of the site, without a slash at the end. Known only while the site is built. */
+export const SITE_URL = (
+  process.env.NEXT_PUBLIC_SITE_URL ?? (vercelHost ? `https://${vercelHost}` : 'http://localhost:3000')
+).replace(/\/+$/, '')
+
 /**
  * The only place that knows where releases live.
  * If the repository moves or a file is renamed, change it here.

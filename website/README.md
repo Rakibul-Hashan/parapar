@@ -29,7 +29,12 @@ reads the changelog one folder up, so that host has to check out the whole repos
 | Variable | For |
 | --- | --- |
 | `NEXT_PUBLIC_BASE_PATH` | A site below a path, such as `/parapar` |
-| `NEXT_PUBLIC_SITE_URL` | The full address, for link previews. Vercel's own address is used without it |
+| `NEXT_PUBLIC_SITE_URL` | The full address, for link previews, the canonical link and the sitemap. Vercel's production domain is used without it |
+
+### Own domain
+
+Add the domain in Vercel under **Settings > Domains**, then redirect the `vercel.app` domain to it there. Deploy once
+more afterwards: the address is written into the page when it is built. No code has to change.
 
 ## Recordings
 
