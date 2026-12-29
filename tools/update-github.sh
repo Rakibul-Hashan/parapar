@@ -270,7 +270,7 @@ $(< "$temp/leaks")"
     fi
 
     printf '\n\033[32mDone. Everything is on GitHub. The newest version is %s.\033[0m\n  %s\n' "$version" "$page/releases/tag/v$version"
-    printf '\nLink that always gives the newest version:\n  %s\n' "$page/releases/latest/download/Parapar-Windows.zip"
+    printf '\nLink that always gives the newest version:\n  %s\n' "$page/releases/latest/download/Parapar-Setup.exe"
 }
 
 # In a function and with this exit, Bash has read the whole file before the update replaces it.

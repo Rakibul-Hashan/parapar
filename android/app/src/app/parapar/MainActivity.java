@@ -166,7 +166,18 @@ public final class MainActivity extends Activity {
     private View createContent() {
         LinearLayout content = ui.column();
         content.setPadding(ui.dp(20), ui.dp(18), ui.dp(20), ui.dp(28));
-        content.addView(ui.title(getString(R.string.app_name), 24));
+        final ScrollView scroll = new ScrollView(this);
+        final View updates = createUpdateCard();
+        LinearLayout head = ui.row();
+        head.addView(ui.title(getString(R.string.app_name), 24), ui.place(0, WRAP, 1, 0));
+        head.addView(ui.button(R.string.updates, false, new Runnable() {
+            @Override
+            public void run() {
+                Updater.look(MainActivity.this, true);
+                scroll.smoothScrollTo(0, updates.getTop() - ui.dp(16));
+            }
+        }), ui.place(WRAP, WRAP, 0, 0));
+        content.addView(head);
         updateBanner = createUpdateBanner();
         content.addView(updateBanner, ui.place(FILL, WRAP, 0, 16));
         content.addView(createHero(), ui.place(FILL, 210, 0, 16));
@@ -179,11 +190,10 @@ public final class MainActivity extends Activity {
         content.addView(pcs);
         content.addView(createAddressField(), ui.place(FILL, WRAP, 0, 12));
         content.addView(createControlCard(), ui.place(FILL, WRAP, 0, 22));
-        content.addView(createUpdateCard(), ui.place(FILL, WRAP, 0, 12));
+        content.addView(updates, ui.place(FILL, WRAP, 0, 12));
         content.addView(ui.title(getString(R.string.about), 18), ui.place(FILL, WRAP, 0, 22));
         content.addView(createAboutCard(), ui.place(FILL, WRAP, 0, 12));
 
-        ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setClipToPadding(false);
         scroll.addView(content);

@@ -8,8 +8,8 @@ type Step = { title: string; text: ReactNode }
 
 const TWO_PCS: Step[] = [
   {
-    title: 'Open Parapar on both PCs',
-    text: 'Unpack the zip and open parapar.exe. If Windows Firewall asks, allow private networks.',
+    title: 'Install Parapar on both PCs',
+    text: 'Open Parapar-Setup.exe once on each PC. It installs without administrator rights and updates itself from then on. If Windows Firewall asks, allow private networks.',
   },
   { title: 'Click Connect', text: 'The other PC is in the list under On this network. It now shows a PIN.' },
   { title: 'Type the PIN', text: 'You need it only this once. The PCs find each other from then on.' },

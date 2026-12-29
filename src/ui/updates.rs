@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 const MAX_LIST: u64 = 64 * 1024;
 /// Starting with Windows, the network needs a moment.
 const FIRST_CHECK: Duration = Duration::from_secs(15);
-const NEXT_CHECK: Duration = Duration::from_secs(6 * 60 * 60);
+const NEXT_CHECK: Duration = Duration::from_secs(60 * 60);
 /// How often to see whether a restart would disturb somebody.
 const NEXT_LOOK: Duration = Duration::from_secs(20);
 /// Without mouse and keyboard for this long, nobody notices the restart.
@@ -149,6 +149,33 @@ impl App {
         }
     }
 
+    /// Shows the answer where the versions are described.
+    pub fn show_updates(&mut self) {
+        self.page = super::Page::About;
+        self.about = super::about::Section::News;
+        self.updates.check_now();
+    }
+
+    /// For a copy that somebody opened from a download folder.
+    pub fn install_row(&mut self, ui: &mut Ui, can_dismiss: bool, palette: &Palette) {
+        let detail = "Puts it in the Start menu and on the desktop. After that you never download it again: it updates itself.";
+        widgets::row(ui, "Install Parapar on this PC", detail, palette, |ui| {
+            if ui.add(widgets::primary("Install", palette)).clicked() {
+                self.engine.update_settings(&self.settings);
+                self.engine.save_now();
+                let result = system::install::install()
+                    .and_then(|()| system::start_program(&system::install::program()?, false, ""));
+                match result {
+                    Ok(()) => super::tray::quit(),
+                    Err(error) => self.error = Some(format!("{error:#}")),
+                }
+            }
+            if can_dismiss && ui.button("Not now").clicked() {
+                self.settings.offer_install = false;
+            }
+        });
+    }
+
     /// On every page, but only when there is something to do.
     pub fn update_banner(&mut self, ui: &mut Ui, palette: &Palette) {
         if self.has_update_banner() {
@@ -170,7 +197,7 @@ impl App {
                 self.update_row(ui, palette);
                 widgets::divider(ui, palette);
             }
-            let detail = "Asks GitHub every six hours.";
+            let detail = "Asks GitHub every hour.";
             widgets::toggle_row(ui, "Look for new versions", detail, &mut self.settings.find_updates, palette);
             if self.settings.find_updates {
                 widgets::divider(ui, palette);

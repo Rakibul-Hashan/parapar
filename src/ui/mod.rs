@@ -27,6 +27,8 @@ use theme::{icon, Palette};
 
 /// The logo with the name of the app, and some space.
 const NAME_WIDTH: f32 = 124.0;
+/// The room for the two round buttons in the top bar.
+const BUTTONS_WIDTH: f32 = 92.0;
 const ICON: &[u8] = include_bytes!("../../assets/icon.png");
 
 #[derive(Default)]
@@ -62,6 +64,7 @@ pub fn run() -> Result<()> {
     let Some(instance) = SingleInstance::acquire(options.replace) else { return Ok(()) };
     let platform = Arc::new(WindowsPlatform::new());
     system::monitor::disconnect_all();
+    system::install::refresh();
     let folder = options.folder.map_or_else(Settings::default_folder, Ok)?;
 
     let shell: Arc<OnceLock<Shell>> = Arc::default();
@@ -85,7 +88,7 @@ pub fn run() -> Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_title("Parapar")
             .with_inner_size([1140.0, 740.0])
-            .with_min_inner_size([1000.0, 640.0])
+            .with_min_inner_size([1040.0, 640.0])
             .with_icon(egui::IconData { rgba: icon.into_raw(), width, height }),
         centered: true,
         ..Default::default()
@@ -184,6 +187,7 @@ struct App {
     applied: Settings,
     port_in_use: u16,
     starts_with_windows: bool,
+    is_installed: bool,
     canvas: computers::Canvas,
     address: String,
     visit_address: String,
@@ -218,6 +222,7 @@ impl App {
             applied: settings.clone(),
             settings,
             starts_with_windows: system::starts_with_windows(),
+            is_installed: system::install::is_installed(),
             canvas: computers::Canvas::default(),
             address: String::new(),
             visit_address: String::new(),
@@ -254,11 +259,16 @@ impl App {
             if widgets::round_button(ui, symbol, label, snapshot.locked, palette).clicked() {
                 self.engine.set_locked(!snapshot.locked);
             }
+            if widgets::round_button(ui, icon::REFRESH, "Look for a new version", false, palette).clicked() {
+                self.show_updates();
+            }
             if snapshot.locked && has_room {
                 ui.label(RichText::new("Paused").color(palette.muted));
             }
         });
-        let tabs = Rect::from_center_size(bar.center(), vec2(width, bar.height()));
+        // In the middle, but never under the two buttons.
+        let center = bar.center().x.min(bar.right() - BUTTONS_WIDTH - width / 2.0);
+        let tabs = Rect::from_center_size(egui::pos2(center, bar.center().y), vec2(width, bar.height()));
         let builder = UiBuilder::new().max_rect(tabs).layout(Layout::left_to_right(Align::Center));
         let shown = ui.scope_builder(builder, |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
@@ -284,6 +294,9 @@ impl App {
         }
         self.visitor_banner(ui, snapshot, palette);
         self.update_banner(ui, palette);
+        if !self.is_installed && self.settings.offer_install {
+            widgets::card(ui, palette, |ui| self.install_row(ui, true, palette));
+        }
         if let Some((sending, name, progress)) = &snapshot.transfer {
             widgets::transfer(ui, *sending, name, *progress, palette);
         }

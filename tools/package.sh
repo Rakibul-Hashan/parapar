@@ -29,6 +29,8 @@ cp assets/fonts/Urbanist-LICENSE.txt assets/fonts/Phosphor-LICENSE.txt "$folder/
 cp assets/display-driver/LICENSE.txt "$folder/Virtual-Display-Driver-LICENSE.txt"
 if [ -f dist/Parapar-Android.apk ]; then cp dist/Parapar-Android.apk "$folder/parapar.apk"; fi
 (cd target/package && zip -qrX ../../dist/Parapar-Windows.zip "parapar-$version")
+# The program installs itself when it has this name.
+cp target/x86_64-pc-windows-gnu/release/parapar.exe dist/Parapar-Setup.exe
 (cd dist && sha256sum -- * > SHA256SUMS.txt)
 
 awk -v heading="## [$version]" 'index($0, "## [") == 1 { on = index($0, heading) == 1; next } on' CHANGELOG.md > target/release-notes.md

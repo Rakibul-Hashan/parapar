@@ -212,6 +212,10 @@ impl App {
     }
 
     fn general_page(&mut self, ui: &mut Ui, snapshot: &Snapshot, palette: &Palette) {
+        self.update_card(ui, palette);
+        if !self.is_installed && !self.settings.offer_install {
+            widgets::card(ui, palette, |ui| self.install_row(ui, false, palette));
+        }
         widgets::card(ui, palette, |ui| {
             widgets::row(ui, "Name", "Shown on the other computers.", palette, |ui| {
                 ui.add(TextEdit::singleline(&mut self.settings.name).margin(Margin::symmetric(14, 8)).desired_width(190.0));
@@ -236,7 +240,8 @@ impl App {
             let detail = "Opens in the notification area, without a window.";
             widgets::toggle_row(ui, "Start with Windows", detail, &mut starts, palette);
             if starts != self.starts_with_windows {
-                match system::set_starts_with_windows(starts) {
+                let program = std::env::current_exe().unwrap_or_default();
+                match system::set_starts_with_windows(starts.then_some(&program)) {
                     Ok(()) => self.starts_with_windows = starts,
                     Err(error) => self.error = Some(error.to_string()),
                 }

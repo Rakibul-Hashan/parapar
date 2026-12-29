@@ -5,10 +5,11 @@ The name is a working title.
 
 ## Quick start
 
-[Download for Windows](https://github.com/Rakibul-Hashan/parapar/releases/latest/download/Parapar-Windows.zip) ·
+[Download for Windows](https://github.com/Rakibul-Hashan/parapar/releases/latest/download/Parapar-Setup.exe) ·
 [Download for Android](https://github.com/Rakibul-Hashan/parapar/releases/latest/download/Parapar-Android.apk)
 
-1. Copy `parapar.exe` to every PC and open it. If Windows Firewall asks, allow **Private networks**.
+1. Open `Parapar-Setup.exe` once on every PC. It needs no administrator rights, and Parapar updates itself from then on.
+   If Windows Firewall asks, allow **Private networks**.
 2. On one PC, click **Connect** next to the other PC's name. The other PC shows a PIN; type it in.
 3. Drag the screens so they match your desk.
 4. Push the pointer past the edge where two screens touch.
@@ -73,9 +74,13 @@ If the screen stays black after an update of the graphics driver, start Windows 
 
 ## Updates
 
-Parapar looks for a new release on GitHub every six hours and installs it by itself. On Windows it restarts when its
+Parapar looks for a new release on GitHub every hour and installs it by itself. On Windows it restarts when its
 window is closed and nobody has used the PC for five minutes, or at once with **Restart now**. Both can be turned off
-under **About > What's new**. If the folder of `parapar.exe` cannot be changed, move it to one that can, such as Documents.
+under **General**. The round arrow at the top looks for a new version at once.
+
+`Parapar-Setup.exe` puts the program into `%LOCALAPPDATA%\Programs\Parapar`, with shortcuts in the Start menu and on the
+desktop. Windows lists it under **Installed apps**, where it can be removed. `Parapar-Windows.zip` has the same program for
+use without installing. It offers to install itself as well.
 
 On Android, tap **Update automatically** at the end of the app once and allow it in the settings. From Android 12 on,
 new versions then install without a question while Parapar is not in use. Android 10 and 11 ask each time.
@@ -206,7 +211,7 @@ On Windows, double-click one of these. Both use only Git and the GitHub sign-in 
 
 When the app changed, GitHub Actions (`.github/workflows/release.yml`) tests, builds and publishes it under
 [Releases](https://github.com/Rakibul-Hashan/parapar/releases). The file names there stay the same, so
-`releases/latest/download/Parapar-Windows.zip` is always the newest version.
+`releases/latest/download/Parapar-Setup.exe` is always the newest version.
 
 The build needs these [Actions secrets](https://github.com/Rakibul-Hashan/parapar/settings/secrets/actions):
 

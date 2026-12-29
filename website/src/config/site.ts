@@ -20,7 +20,7 @@ export const LATEST_RELEASE_API = `https://api.github.com/repos/${REPOSITORY}/re
 const latestFile = (name: string) => `${RELEASES_URL}/latest/download/${name}`
 
 export const DOWNLOADS = {
-  windows: { file: 'Parapar-Windows.zip', url: latestFile('Parapar-Windows.zip') },
+  windows: { file: 'Parapar-Setup.exe', url: latestFile('Parapar-Setup.exe') },
   android: { file: 'Parapar-Android.apk', url: latestFile('Parapar-Android.apk') },
   androidControl: { file: 'Parapar-Android-Control.apk', url: latestFile('Parapar-Android-Control.apk') },
 } as const

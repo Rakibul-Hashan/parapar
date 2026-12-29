@@ -12,7 +12,7 @@ use anyhow::{bail, ensure, Context, Result};
 use std::collections::VecDeque;
 use std::net::Ipv4Addr;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -28,11 +28,13 @@ use windows_sys::Win32::Security::{
     TOKEN_QUERY,
 };
 use windows_sys::Win32::System::DataExchange::*;
+use windows_sys::Win32::System::Diagnostics::ToolHelp::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Memory::*;
 use windows_sys::Win32::System::Power::*;
 use windows_sys::Win32::System::Registry::*;
 use windows_sys::Win32::System::StationsAndDesktops::*;
+use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows_sys::Win32::System::SystemInformation::GetTickCount;
 use windows_sys::Win32::System::Threading::*;
 use windows_sys::Win32::UI::HiDpi::*;
@@ -42,6 +44,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 mod capture;
 pub mod http;
+pub mod install;
 pub mod monitor;
 mod notice;
 mod phone;
@@ -780,11 +783,12 @@ pub fn starts_with_windows() -> bool {
     }
 }
 
-pub fn set_starts_with_windows(enabled: bool) -> Result<()> {
+/// With the program that Windows starts, or without any.
+pub fn set_starts_with_windows(program: Option<&Path>) -> Result<()> {
     let (key, name) = (wide(RUN_KEY), wide(APP_NAME));
     let status = unsafe {
-        if enabled {
-            let command = wide(&format!("\"{}\" --hidden", std::env::current_exe()?.display()));
+        if let Some(program) = program {
+            let command = wide(&format!("\"{}\" --hidden", program.display()));
             let size = (command.len() * 2) as u32;
             RegSetKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), REG_SZ, command.as_ptr().cast(), size)
         } else {
@@ -802,8 +806,13 @@ pub fn is_elevated() -> bool {
 /// Starts a second copy that replaces this one. Fails if the user declines
 /// the administrator prompt.
 pub fn start_replacement(as_administrator: bool, arguments: &str) -> Result<()> {
+    start_program(&std::env::current_exe()?, as_administrator, arguments)
+}
+
+/// Starts this or another copy, which waits until the running one has ended.
+pub fn start_program(program: &Path, as_administrator: bool, arguments: &str) -> Result<()> {
     let verb = wide(if as_administrator { "runas" } else { "open" });
-    let program = wide(&std::env::current_exe()?.display().to_string());
+    let program = wide(&program.display().to_string());
     let arguments = wide(&format!("--replace {arguments}"));
     let result = unsafe {
         ShellExecuteW(null_mut(), verb.as_ptr(), program.as_ptr(), arguments.as_ptr(), null(), SW_SHOWNORMAL)
@@ -833,6 +842,41 @@ pub fn open_page(address: &str) -> Result<()> {
     let (verb, page) = (wide("open"), wide(address));
     let result = unsafe { ShellExecuteW(null_mut(), verb.as_ptr(), page.as_ptr(), null(), null(), SW_SHOWNORMAL) };
     ensure!(result as isize > 32, "{address} did not open");
+    Ok(())
+}
+
+/// Ends the copies of Parapar that this user runs, whatever folder they are in.
+/// Fails if one runs as administrator and this one does not.
+fn end_other_copies() -> Result<()> {
+    unsafe {
+        let me = GetCurrentProcessId();
+        let session = |process| {
+            let mut session = 0;
+            (ProcessIdToSessionId(process, &mut session) != 0).then_some(session)
+        };
+        let list = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        ensure!(list != INVALID_HANDLE_VALUE, "Windows does not tell which programs run");
+        let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..std::mem::zeroed() };
+        let mut found = Vec::new();
+        let mut more = Process32FirstW(list, &mut entry) != 0;
+        while more {
+            let end = entry.szExeFile.iter().position(|&unit| unit == 0).unwrap_or(entry.szExeFile.len());
+            let name = String::from_utf16_lossy(&entry.szExeFile[..end]);
+            let process = entry.th32ProcessID;
+            if name.eq_ignore_ascii_case("parapar.exe") && process != me && session(process) == session(me) {
+                found.push(process);
+            }
+            more = Process32NextW(list, &mut entry) != 0;
+        }
+        CloseHandle(list);
+        for process in found {
+            let handle = OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, 0, process);
+            ensure!(!handle.is_null(), "Parapar is open as administrator");
+            let has_ended = TerminateProcess(handle, 0) != 0 && WaitForSingleObject(handle, 5000) == WAIT_OBJECT_0;
+            CloseHandle(handle);
+            ensure!(has_ended, "Parapar does not close");
+        }
+    }
     Ok(())
 }
 
@@ -904,6 +948,13 @@ impl MainWindow {
         unsafe {
             DwmSetWindowAttribute(self.0 as HWND, DWMWA_CLOAK as u32, &value as *const _ as *const _, size);
         }
+    }
+}
+
+/// Asks a question that is answered with yes or no.
+fn ask(text: &str) -> bool {
+    unsafe {
+        MessageBoxW(null_mut(), wide(text).as_ptr(), wide(APP_NAME).as_ptr(), MB_YESNO | MB_ICONQUESTION) == IDYES
     }
 }
 

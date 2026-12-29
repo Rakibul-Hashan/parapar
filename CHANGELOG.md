@@ -2,6 +2,27 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [SemVer](https://semver.org/).
 
+## [0.10.0] - 2026-12-29
+
+Install once, and never download Parapar again.
+
+### Added
+
+- `Parapar-Setup.exe` installs Parapar on Windows with one double-click, without a zip and without administrator rights. It is then in the Start menu, on the desktop and in the list of installed apps. Your settings and paired computers stay.
+- A copy that runs from a download folder offers to **Install** itself.
+- A round arrow at the top of every page looks for a new version at once. The same settings are now under General as well.
+- In the Android app, **Updates** at the top leads to the updates.
+
+### Changed
+
+- Parapar looks for new versions every hour instead of every six hours.
+
+### Details
+
+- Older versions update themselves as before. Click **Install** there once afterwards, or open `Parapar-Setup.exe`.
+- Windows Firewall may ask once more, because the program has a new place. Allow private networks.
+- Windows may warn about the setup, because it has no paid certificate: click More info, then Run anyway.
+
 ## [0.9.2] - 2026-12-29
 
 The pointer comes back instead of getting lost on another PC.

@@ -94,6 +94,8 @@ pub struct Settings {
     pub find_updates: bool,
     /// Install it as well, while nobody uses this computer.
     pub install_updates: bool,
+    /// Offer to install a copy that runs from a download folder.
+    pub offer_install: bool,
     /// Other computers of the group may use this one as a monitor.
     pub accept_screens: bool,
     /// Phones of the group may see and control this computer.
@@ -174,6 +176,7 @@ impl Default for Settings {
             find_devices: true,
             find_updates: true,
             install_updates: true,
+            offer_install: true,
             accept_screens: true,
             accept_phones: true,
             phones: Vec::new(),

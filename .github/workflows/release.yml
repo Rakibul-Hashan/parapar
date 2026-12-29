@@ -145,6 +145,20 @@ jobs:
             $process.WaitForExit()
           }
 
+      # Installs for this user and starts from there.
+      - name: Install Parapar
+        run: |
+          $setup = Start-Process release/dist/Parapar-Setup.exe -PassThru
+          if (-not $setup.WaitForExit(60000)) { throw 'The setup does not end.' }
+          Start-Sleep 5
+          $program = "$env:LOCALAPPDATA\Programs\Parapar\parapar.exe"
+          $shortcut = "$([Environment]::GetFolderPath('Programs'))\Parapar.lnk"
+          if (-not (Test-Path $program)) { throw 'The program was not installed.' }
+          if (-not (Test-Path $shortcut)) { throw 'The Start menu has no shortcut.' }
+          $running = Get-Process parapar -ErrorAction SilentlyContinue | Where-Object Path -eq $program
+          if (-not $running) { throw 'The installed program does not run.' }
+          $running | Stop-Process
+
   publish:
     needs: [build, start-on-windows]
     runs-on: ubuntu-24.04
