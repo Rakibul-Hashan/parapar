@@ -155,6 +155,7 @@ While that page is open, Parapar sends mDNS, NetBIOS and SSDP questions to the l
 - Files are copied and pasted, not dragged from one PC to another. They travel when you copy, so large
   files need a moment before you can paste.
 - To control a program that runs as administrator, use **General > Restart as administrator** on that PC.
+  Otherwise the pointer returns to your own PC when such a program is in front.
   The login screen, UAC prompts and Ctrl+Alt+Del cannot be controlled.
 - The pointer is positioned absolutely, so games that capture the mouse may not work on another PC.
 - The app is not code-signed, so Windows SmartScreen may warn the first time.

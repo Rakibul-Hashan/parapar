@@ -7,7 +7,7 @@ use crate::knock::{self, Answer, Caller};
 use crate::layout::{Layout, NodeId, Placement};
 use crate::net::{self, Announcement, Discovery, Handshake, Outbox, Receiver};
 use crate::pairing::{self, printable, Introduction, Joined, Offer};
-use crate::platform::{prioritise_thread, ExtraMonitors, InputEvent, Platform, PointerCommand, Projection, WindowEvent};
+use crate::platform::{prioritise_thread, Blocked, ExtraMonitors, InputEvent, Platform, PointerCommand, Projection, WindowEvent};
 use crate::projector;
 use crate::protocol::{Button, Key, Message, SCREEN_VERSION, VERSION};
 use crate::router::{Action, Outcome, Router};
@@ -27,6 +27,8 @@ mod remote;
 pub use remote::{Dialog, Incoming, IncomingStage, InternetStatus, Teammate};
 
 const MAX_CONNECTIONS: usize = 32;
+/// How long a sign that needs no answer stays.
+const NOTICE_TIME: Duration = Duration::from_secs(10);
 const TICK: Duration = Duration::from_millis(250);
 const PING_INTERVAL: Duration = Duration::from_secs(1);
 /// Answer times that are kept, about a minute.
@@ -97,6 +99,8 @@ struct State {
     phones: HashMap<u64, Phone>,
     /// Phones that are being asked to show their screen.
     opening: HashSet<NodeId>,
+    /// The sign that tells why the pointer came back.
+    shows_blocked: bool,
     remote: remote::Remote,
 }
 
@@ -367,6 +371,7 @@ impl Engine {
                 showing: None,
                 phones: HashMap::new(),
                 opening: HashSet::new(),
+                shows_blocked: false,
                 remote: remote::Remote::default(),
             }),
             path,
@@ -1047,8 +1052,15 @@ impl Engine {
                     drop(state);
                     (self.changed)();
                 }
-                Message::Ping(sent) => outbox.send(Message::Pong(sent)),
-                Message::Pong(sent) => {
+                Message::Ping(sent) => {
+                    let is_controlled = self.lock().controlled_by == Some(id);
+                    let blocked = if is_controlled { self.platform.blocked() } else { None };
+                    outbox.send(blocked.map_or(Message::Pong(sent), |blocked| Message::PongBlocked(sent, blocked)));
+                }
+                message @ (Message::Pong(sent) | Message::PongBlocked(sent, _)) => {
+                    if let Message::PongBlocked(_, blocked) = message {
+                        self.leave_blocked(id, blocked);
+                    }
                     let latency = Duration::from_micros(self.clock().saturating_sub(sent));
                     if let Some(link) = self.lock().links.get_mut(&id) {
                         // Smoothed, so the number on screen does not flicker.
@@ -1073,6 +1085,40 @@ impl Engine {
                 _ => bail!("unexpected message"),
             }
         }
+    }
+
+    /// Takes the pointer back from a computer that ignores it. Otherwise it
+    /// would be visible on neither of the two.
+    fn leave_blocked(self: &Arc<Self>, id: NodeId, blocked: Blocked) {
+        let mut state = self.lock();
+        if state.router.controlling() != Some(id) {
+            return;
+        }
+        let name = state.router.layout.get(id).map_or_else(String::new, |computer| computer.name.clone());
+        let actions = state.router.go_home();
+        self.perform(&state, actions);
+        let is_shown = std::mem::replace(&mut state.shows_blocked, true);
+        drop(state);
+        let text = match blocked {
+            Blocked::ByProgram => format!(
+                "{name} shows a program with administrator rights. Open Parapar there: General > Restart as administrator"
+            ),
+            Blocked::ByWindows => format!("{name} shows a question of Windows or is locked. Please answer it there"),
+        };
+        self.notify(text.clone());
+        if is_shown {
+            return;
+        }
+        let engine = self.clone();
+        std::thread::spawn(move || {
+            let (close, closed) = mpsc::channel();
+            let sign = engine.platform.open_notice(&text, "OK", Box::new(move || {
+                let _ = close.send(());
+            }));
+            let _ = closed.recv_timeout(NOTICE_TIME);
+            drop(sign);
+            engine.lock().shows_blocked = false;
+        });
     }
 
     // ----- Using other computers as monitors -----

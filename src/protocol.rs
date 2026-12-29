@@ -1,6 +1,7 @@
 //! Messages exchanged after the encrypted handshake.
 use crate::geometry::{Point, Screen};
 use crate::layout::{Layout, NodeId};
+use crate::platform::Blocked;
 use anyhow::{ensure, Context};
 use serde::{Deserialize, Serialize};
 
@@ -104,6 +105,11 @@ pub enum Message {
     /// Seeing and controlling the computer of a teammate. The pictures and the
     /// input use the messages above.
     Remote(RemoteMessage),
+
+    /// A `Pong` from a computer that is being controlled but ignores the input.
+    /// It travels as a `Pong` with one more byte, which older versions skip.
+    #[serde(skip)]
+    PongBlocked(u64, Blocked),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -158,9 +164,38 @@ impl PointerShape {
 
 impl Message {
     pub fn encode(&self) -> Vec<u8> {
+        if let Message::PongBlocked(sent, blocked) = self {
+            let mut bytes = Message::Pong(*sent).encode();
+            bytes.push(match blocked {
+                Blocked::ByProgram => 1,
+                Blocked::ByWindows => 2,
+            });
+            return bytes;
+        }
         postcard::to_stdvec(self).expect("messages always serialise")
     }
     pub fn decode(bytes: &[u8]) -> anyhow::Result<Self> {
-        Ok(postcard::from_bytes(bytes)?)
+        Ok(match postcard::take_from_bytes(bytes)? {
+            (Message::Pong(sent), [1]) => Message::PongBlocked(sent, Blocked::ByProgram),
+            (Message::Pong(sent), [2]) => Message::PongBlocked(sent, Blocked::ByWindows),
+            (message, _) => message,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn older_versions_take_a_blocked_pong_for_a_normal_one() {
+        for blocked in [Blocked::ByProgram, Blocked::ByWindows] {
+            let message = Message::PongBlocked(300, blocked);
+            let bytes = message.encode();
+            assert_eq!(Message::decode(&bytes).unwrap(), message);
+            // This is all that versions up to 0.9.1 do.
+            assert_eq!(postcard::from_bytes::<Message>(&bytes).unwrap(), Message::Pong(300));
+        }
+        assert_eq!(Message::decode(&Message::Pong(300).encode()).unwrap(), Message::Pong(300));
     }
 }

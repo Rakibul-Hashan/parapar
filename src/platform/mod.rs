@@ -84,6 +84,15 @@ pub enum RemoteEvent {
     Monitor(u8),
 }
 
+/// Why Windows does not let other computers control this one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Blocked {
+    /// The program in front has more rights than Parapar.
+    ByProgram,
+    /// A question for administrator rights, or the lock screen.
+    ByWindows,
+}
+
 /// What the window for a teammate's computer needs to know.
 #[derive(Debug, Clone)]
 pub struct RemoteView {
@@ -120,6 +129,8 @@ pub trait Platform: Send + Sync {
     fn pointer(&self, command: PointerCommand);
 
     fn move_to(&self, point: Point);
+    /// Whether the system ignores the input that is sent to it at the moment.
+    fn blocked(&self) -> Option<Blocked>;
     fn button(&self, button: Button, down: bool);
     fn wheel(&self, dx: i16, dy: i16);
     fn key(&self, key: Key, down: bool);
@@ -163,5 +174,5 @@ pub trait Platform: Send + Sync {
         events: Box<dyn Fn(RemoteEvent) + Send>,
     ) -> Result<Box<dyn Viewer>>;
     /// Shows `text` above all windows, with a button that calls `stop`.
-    fn open_notice(&self, text: &str, stop: Box<dyn Fn() + Send>) -> Result<Box<dyn Notice>>;
+    fn open_notice(&self, text: &str, button: &str, stop: Box<dyn Fn() + Send>) -> Result<Box<dyn Notice>>;
 }

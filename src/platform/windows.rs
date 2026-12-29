@@ -1,7 +1,7 @@
 //! Windows input capture, injection and clipboard.
 use super::{
-    Capture, ExtraMonitors, InputEvent, Notice, Platform, PointerCommand, Projection, RemoteEvent, RemoteView, Viewer,
-    WindowEvent,
+    Blocked, Capture, ExtraMonitors, InputEvent, Notice, Platform, PointerCommand, Projection, RemoteEvent, RemoteView,
+    Viewer, WindowEvent,
 };
 use crate::clipboard::{Content, Format};
 use crate::geometry::{Point, Rect, Screen};
@@ -23,11 +23,16 @@ use windows_sys::Win32::Graphics::Dwm::*;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::NetworkManagement::IpHelper::*;
 use windows_sys::Win32::Networking::WinSock::*;
+use windows_sys::Win32::Security::{
+    GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TokenIntegrityLevel, TOKEN_MANDATORY_LABEL,
+    TOKEN_QUERY,
+};
 use windows_sys::Win32::System::DataExchange::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Memory::*;
 use windows_sys::Win32::System::Power::*;
 use windows_sys::Win32::System::Registry::*;
+use windows_sys::Win32::System::StationsAndDesktops::*;
 use windows_sys::Win32::System::SystemInformation::GetTickCount;
 use windows_sys::Win32::System::Threading::*;
 use windows_sys::Win32::UI::HiDpi::*;
@@ -59,6 +64,8 @@ type Handler = Box<dyn Fn(InputEvent) -> bool + Send + Sync>;
 // Hook callbacks carry no user data, so what they need has to be global.
 static HANDLER: OnceLock<Handler> = OnceLock::new();
 static HOOK_THREAD: AtomicU32 = AtomicU32::new(0);
+/// Where another computer has put the pointer, to see whether it got there.
+static TARGET: Mutex<Option<Point>> = Mutex::new(None);
 static COMMANDS: Mutex<VecDeque<PointerCommand>> = Mutex::new(VecDeque::new());
 
 pub struct WindowsPlatform;
@@ -303,8 +310,23 @@ impl Platform for WindowsPlatform {
         if !bounds.is_valid() {
             return;
         }
-        let (dx, dy) = bounds.normalise(bounds.clamp(point));
+        let point = bounds.clamp(point);
+        *TARGET.lock().unwrap() = Some(point);
+        let (dx, dy) = bounds.normalise(point);
         send_mouse(dx, dy, 0, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK);
+    }
+
+    /// `SendInput` does not tell that Windows has blocked it.
+    fn blocked(&self) -> Option<Blocked> {
+        if is_secure_desktop_shown() {
+            return Some(Blocked::ByWindows);
+        }
+        let target = (*TARGET.lock().unwrap())?;
+        let mut current = POINT { x: 0, y: 0 };
+        unsafe { GetCursorPos(&mut current) };
+        // Rounding moves it by a pixel at most.
+        let has_arrived = (current.x - target.x).abs() <= 2 && (current.y - target.y).abs() <= 2;
+        (!has_arrived && is_foreground_privileged()).then_some(Blocked::ByProgram)
     }
 
     fn button(&self, button: Button, down: bool) {
@@ -503,8 +525,8 @@ impl Platform for WindowsPlatform {
         Ok(Box::new(remote::RemoteWindow::open(stage, view, events)?))
     }
 
-    fn open_notice(&self, text: &str, stop: Box<dyn Fn() + Send>) -> Result<Box<dyn Notice>> {
-        Ok(Box::new(notice::Sign::open(text, stop)?))
+    fn open_notice(&self, text: &str, button: &str, stop: Box<dyn Fn() + Send>) -> Result<Box<dyn Notice>> {
+        Ok(Box::new(notice::Sign::open(text, button, stop)?))
     }
 }
 
@@ -622,6 +644,67 @@ pub fn prioritise_thread() {
 fn send(input: INPUT) {
     // Fails only when Windows blocks it, for example in front of an elevated window.
     unsafe { SendInput(1, &input, std::mem::size_of::<INPUT>() as i32) };
+}
+
+/// Whether Windows shows a question for administrator rights or the lock
+/// screen, which no normal program can reach.
+fn is_secure_desktop_shown() -> bool {
+    unsafe {
+        let desktop = OpenInputDesktop(0, 0, DESKTOP_READOBJECTS);
+        if !desktop.is_null() {
+            CloseDesktop(desktop);
+            return false;
+        }
+        let is_denied = GetLastError() == ERROR_ACCESS_DENIED;
+        // Movement ends a screen saver, so that must still get through.
+        let mut has_saver: BOOL = 0;
+        SystemParametersInfoW(SPI_GETSCREENSAVERRUNNING, 0, (&mut has_saver as *mut BOOL).cast(), 0);
+        is_denied && has_saver == 0
+    }
+}
+
+/// Whether the program in front has more rights than this one. Windows then
+/// ignores all input that this one sends.
+fn is_foreground_privileged() -> bool {
+    unsafe {
+        let mut id = 0;
+        GetWindowThreadProcessId(GetForegroundWindow(), &mut id);
+        if id == 0 {
+            return false;
+        }
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, id);
+        if process.is_null() {
+            return GetLastError() == ERROR_ACCESS_DENIED;
+        }
+        let theirs = integrity(process);
+        CloseHandle(process);
+        match (theirs, integrity(GetCurrentProcess())) {
+            (Ok(theirs), Ok(own)) => theirs > own,
+            // The rights of a more powerful program cannot always be read.
+            (Err(error), Ok(_)) => error == ERROR_ACCESS_DENIED,
+            _ => false,
+        }
+    }
+}
+
+/// The integrity level of a process, or the error code of Windows.
+unsafe fn integrity(process: HANDLE) -> Result<u32, u32> {
+    let mut token = null_mut();
+    if OpenProcessToken(process, TOKEN_QUERY, &mut token) == 0 {
+        return Err(GetLastError());
+    }
+    // The label, followed by the identifier it points to. Aligned for both.
+    let mut buffer = [0u64; 16];
+    let (size, mut length) = (std::mem::size_of_val(&buffer) as u32, 0);
+    let is_read = GetTokenInformation(token, TokenIntegrityLevel, buffer.as_mut_ptr().cast(), size, &mut length) != 0;
+    let error = GetLastError();
+    CloseHandle(token);
+    if !is_read {
+        return Err(error);
+    }
+    let identifier = (*buffer.as_ptr().cast::<TOKEN_MANDATORY_LABEL>()).Label.Sid;
+    let last = u32::from(*GetSidSubAuthorityCount(identifier)).saturating_sub(1);
+    Ok(*GetSidSubAuthority(identifier, last))
 }
 
 fn send_unit(unit: u16, flags: u32) {

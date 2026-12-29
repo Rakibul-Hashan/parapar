@@ -2,6 +2,22 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [SemVer](https://semver.org/).
 
+## [0.9.2] - 2026-12-29
+
+The pointer comes back instead of getting lost on another PC.
+
+### Fixed
+
+- When the PC that you control shows a program with administrator rights (Task Manager or an installer, for example), Windows ignores the mouse and keyboard that Parapar sends there. The pointer then was on neither of the two PCs. It now returns to your own PC after about a second, and a sign tells why.
+- The same happens when that PC shows a question for administrator rights or is locked.
+
+### Details
+
+- To control such programs as well, open Parapar on that PC and choose **General > Restart as administrator**. Questions for administrator rights and the lock screen still have to be answered there.
+- Both PCs need this version for it. It still connects to 0.9.1.
+- The return is tested between two simulated PCs. Whether Windows blocks the input can only be seen on real Windows, where this is not tested yet.
+- The Android app has not changed.
+
 ## [0.9.1] - 2026-12-28
 
 Repairs Parapar for Windows, which did not open.

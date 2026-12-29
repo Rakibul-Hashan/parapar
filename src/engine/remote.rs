@@ -646,7 +646,7 @@ impl Engine {
         let text = format!("{name} {} this computer", if control { "controls" } else { "sees" });
         let engine = self.clone();
         // Without this sign nobody gets in.
-        let notice = self.platform.open_notice(&text, Box::new(move || engine.end_visitor()));
+        let notice = self.platform.open_notice(&text, "Stop", Box::new(move || engine.end_visitor()));
         let _notice = notice.inspect_err(|_| {
             outbox.send(Message::ScreenRefuse("it cannot show that it is in use".into()));
         })?;

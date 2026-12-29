@@ -6,7 +6,7 @@ use parapar::geometry::{Point, Rect, Screen};
 use parapar::knock::{knock, Answer, Caller};
 use parapar::layout::NodeId;
 use parapar::platform::{
-    Capture, ExtraMonitors, InputEvent, Notice, Platform, PointerCommand, Projection, RemoteEvent, RemoteView, Viewer,
+    Blocked, Capture, ExtraMonitors, InputEvent, Notice, Platform, PointerCommand, Projection, RemoteEvent, RemoteView, Viewer,
     WindowEvent,
 };
 use parapar::protocol::{Button, Key, Message, PhoneButton, PointerShape};
@@ -40,6 +40,7 @@ struct Desktop {
     size: (i32, i32),
     seen: Mutex<Vec<Seen>>,
     clipboard: Mutex<(u32, Option<Content>)>,
+    blocked: Mutex<Option<Blocked>>,
     capture_position: Mutex<Option<Point>>,
     viewer: Mutex<Option<OpenViewer>>,
     phone: Mutex<Option<PhoneWindow>>,
@@ -68,6 +69,9 @@ impl Platform for Desktop {
     }
     fn move_to(&self, point: Point) {
         self.record(Seen::Move(point));
+    }
+    fn blocked(&self) -> Option<Blocked> {
+        *self.blocked.lock().unwrap()
     }
     fn button(&self, button: Button, down: bool) {
         self.record(Seen::Button(button, down));
@@ -137,7 +141,7 @@ impl Platform for Desktop {
         *self.remote.lock().unwrap() = Some(remote::Opened { stage, view, events });
         Ok(Box::new(Window))
     }
-    fn open_notice(&self, text: &str, stop: Box<dyn Fn() + Send>) -> Result<Box<dyn Notice>> {
+    fn open_notice(&self, text: &str, _: &str, stop: Box<dyn Fn() + Send>) -> Result<Box<dyn Notice>> {
         *self.notice.lock().unwrap() = Some(remote::Sign { text: text.into(), stop });
         Ok(Box::new(remote::Shown(self.notice.clone())))
     }
@@ -201,6 +205,7 @@ impl Pc {
             size,
             seen: Mutex::default(),
             clipboard: Mutex::new((0, None)),
+            blocked: Mutex::default(),
             capture_position: Mutex::default(),
             viewer: Mutex::default(),
             phone: Mutex::default(),
@@ -386,6 +391,29 @@ fn a_frozen_computer_loses_control_and_reconnects() {
     eventually("release", || b.desktop.has(Seen::Key(30, false)));
     *frozen.lock().unwrap() = false;
     eventually("reconnection", || a.sees(&b) && b.sees(&a));
+}
+
+#[test]
+fn the_pointer_returns_when_the_other_computer_blocks_it() {
+    let (a, b) = (Pc::start("a", (1000, 800)), Pc::start("b", (1000, 800)));
+    a.pair_with(&b);
+    // Nobody controls it yet, so this changes nothing.
+    *b.desktop.blocked.lock().unwrap() = Some(Blocked::ByProgram);
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(a.desktop.notice.lock().unwrap().is_none());
+
+    assert!(a.push((20, 300), (0, 300)));
+    let home = Seen::Pointer(PointerCommand::Unpark(Point { x: 8, y: 300 }));
+    eventually("control returns", || a.desktop.has(home.clone()));
+    eventually("reason", || a.desktop.notice.lock().unwrap().as_ref().is_some_and(|sign| sign.text.contains("b shows")));
+    eventually("end of control", || b.engine.snapshot().controlled_by.is_none());
+    assert!(a.sees(&b) && b.sees(&a), "the connection stays");
+
+    *b.desktop.blocked.lock().unwrap() = None;
+    assert!(a.push((20, 300), (0, 300)));
+    eventually("control", || b.engine.snapshot().controlled_by.is_some());
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(b.engine.snapshot().controlled_by.is_some(), "nothing blocks it any more");
 }
 
 #[test]

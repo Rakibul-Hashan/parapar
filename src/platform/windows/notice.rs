@@ -1,4 +1,4 @@
-//! The sign above all windows while someone else sees this computer.
+//! The sign above all windows, for example while someone else sees this computer.
 use super::*;
 use std::cell::Cell;
 use std::sync::mpsc;
@@ -19,20 +19,21 @@ pub struct Sign {
 
 struct View {
     text: Vec<u16>,
+    button: Vec<u16>,
     stop: Box<dyn Fn() + Send>,
     font: HFONT,
     is_pressed: Cell<bool>,
 }
 
 impl Sign {
-    pub fn open(text: &str, stop: Box<dyn Fn() + Send>) -> Result<Self> {
+    pub fn open(text: &str, button: &str, stop: Box<dyn Fn() + Send>) -> Result<Self> {
         let (sender, opened) = mpsc::channel();
-        let text = wide(text);
+        let (text, button) = (wide(text), wide(button));
         std::thread::spawn(move || unsafe {
             // The screen must not switch off while someone works on it from afar.
             SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
             let font = create_font(GetDpiForSystem().max(96) as i32);
-            let view = View { text, stop, font, is_pressed: Cell::new(false) };
+            let view = View { text, button, stop, font, is_pressed: Cell::new(false) };
             run(&view, sender);
             DeleteObject(font);
             SetThreadExecutionState(ES_CONTINUOUS);
@@ -205,7 +206,7 @@ unsafe fn paint(window: HWND, view: &View) {
     DrawTextW(context, view.text.as_ptr(), -1, &mut area, format);
     SetTextColor(context, FILL);
     let mut area = button;
-    DrawTextW(context, wide("Stop").as_ptr(), -1, &mut area, format | DT_CENTER);
+    DrawTextW(context, view.button.as_ptr(), -1, &mut area, format | DT_CENTER);
     SelectObject(context, before);
     for object in previous {
         SelectObject(context, object);
