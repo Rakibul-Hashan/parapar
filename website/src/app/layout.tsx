@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from 'next'
 import localFont from 'next/font/local'
 import type { FC, ReactNode } from 'react'
+import { SITE_URL } from '@/config/site'
 import './globals.css'
 
 const urbanist = localFont({
@@ -13,20 +14,19 @@ const urbanist = localFont({
   display: 'swap',
 })
 
-// Vercel gives its address without the protocol.
-const vercelHost = process.env.VERCEL_PROJECT_PRODUCTION_URL
-const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? (vercelHost ? `https://${vercelHost}` : 'http://localhost:3000')
-
 const title = 'Parapar: one mouse and keyboard for all your PCs'
 const description =
   'Move your pointer from one Windows PC to the next, copy on one and paste on the other, and use your Android phone from your desk. Free download.'
 
 export const metadata: Metadata = {
   // Link previews need a full address. Next.js adds the base path, so only the host belongs here.
-  metadataBase: new URL(new URL(siteUrl).origin),
+  metadataBase: new URL(new URL(SITE_URL).origin),
   title,
   description,
-  openGraph: { title, description, type: 'website' },
+  // One official address, so search engines do not count the vercel.app one as a second site.
+  alternates: { canonical: `${SITE_URL}/` },
+  openGraph: { title, description, type: 'website', url: `${SITE_URL}/`, siteName: 'Parapar' },
+  twitter: { card: 'summary_large_image' },
 }
 
 export const viewport: Viewport = { themeColor: '#e0e1e5' }
